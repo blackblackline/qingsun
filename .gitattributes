@@ -1,0 +1,6 @@
+# Line endings: keep the repository LF-clean. Contributors check out with
+# `core.autocrlf=false` (or use the provided `.gitconfig`) so `cargo fmt`
+# and CI agree.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -1,0 +1,1877 @@
+import { ScrollView, ComboBox } from "std-widgets.slint";
+
+// Design tokens and shared components.
+//
+// Every colour and size used by a view comes from here, so the palette is
+// defined once. Slint has no CSS variables, so these are exposed as a global
+// that components `import` and read.
+
+struct AccentPalette {
+    name: string,
+    brand: color,
+    send: color,
+}
+
+export global Theme {
+    // ThemeMode in apiclient-core keeps the historical dark/light indices.
+    in-out property <int> mode: 1;
+    out property <bool> is-dark: mode == 0;
+
+    // Hue is reserved for the brand, short selection markers and send glyph.
+    // Menu swatches and the active workspace read from this same table.
+    private property <[AccentPalette]> accents: [
+        { name: "墨灰薄荷", brand: #73BDA8, send: #8CCDBA },
+        { name: "素白薄荷", brand: #5CB69E, send: #29856F },
+        { name: "薄荷青", brand: #2F9DA5, send: #197078 },
+        { name: "海盐蓝", brand: #6A92CB, send: #426BA5 },
+        { name: "蜜柚橙", brand: #DC9239, send: #995C15 },
+        { name: "陶土橙", brand: #BE7057, send: #904934 },
+    ];
+    pure public function name-for(idx: int) -> string {
+        return accents[idx].name;
+    }
+    pure public function brand-for(idx: int) -> color {
+        return accents[idx].brand;
+    }
+
+    out property <string> theme-name: name-for(mode);
+    out property <color> brand-accent: brand-for(mode);
+    out property <color> send-accent: accents[mode].send;
+
+    // The five light themes share a neutral canvas and syntax colours.
+    out property <color> background: is-dark ? #191b1e : #f8f9f9;
+    out property <color> panel: is-dark ? #202225 : #ffffff;
+    out property <color> response-bg: is-dark ? #1c1e21 : #fafbfb;
+    out property <color> panel-raised: is-dark ? #2d3034 : #edecef;
+    out property <color> panel-hover: is-dark ? #313438 : #f0f2f2;
+    out property <color> border: is-dark ? #35383c : #e8eaea;
+    out property <color> border-strong: is-dark ? #81878e : #82888b;
+    out property <color> border-solid: is-dark ? #404348 : #dfe2e2;
+
+    out property <color> text: is-dark ? #e4e6e8 : #262c2e;
+    out property <color> text-dim: is-dark ? #adb1b7 : #656c6f;
+    out property <color> text-faint: is-dark ? #a1a6ad : #656c6f;
+    out property <color> accent: is-dark ? #e0e3e5 : #2c3537;
+    out property <color> accent-hover: is-dark ? #f4f5f6 : #171c1e;
+    out property <color> accent-soft: is-dark ? #2e3135 : #edefef;
+    out property <color> focus-ring: is-dark ? #d6d9dd : #343c3d;
+    out property <color> on-accent: #ffffff;
+    out property <color> close-hover: #c42e3a;
+
+    out property <color> json-string: is-dark ? #adc6d9 : #486477;
+    out property <color> json-key: is-dark ? #d6d9dc : #363c43;
+    out property <color> json-number: is-dark ? #dbbfa6 : #795c51;
+    out property <color> gutter-surface: panel;
+    out property <color> gutter-text: text-faint;
+    out property <color> editor-line-number: text-faint;
+
+    // Status, HTTP methods and syntax retain their meanings in every theme.
+    out property <color> success: is-dark ? #97c2ac : #3d6a5b;
+    out property <color> warning: is-dark ? #d6b389 : #825e32;
+    out property <color> danger: is-dark ? #eaa09d : #a94045;
+    out property <color> purple: is-dark ? #c0b8d4 : #695e7c;
+    out property <color> success-surface: is-dark ? #253730 : #f1f5f3;
+    out property <color> warning-surface: is-dark ? #38312a : #faf6ee;
+    out property <color> danger-surface: is-dark ? #452d30 : #fbf0ef;
+    out property <color> info-surface: warning-surface;
+    out property <color> warning-text: warning;
+    out property <color> notice-surface: is-dark ? #34313b : #f4f2f7;
+    out property <color> notice-text: purple;
+    out property <color> fail-surface: danger-surface;
+    out property <color> fail-text: danger;
+    out property <color> method-get: is-dark ? #a1bac0 : #4d6970;
+    out property <color> method-post: is-dark ? #c7af9d : #735e52;
+    pure public function method-color(verb: string) -> color {
+        return verb == "GET" ? method-get
+             : verb == "POST" ? method-post
+             : verb == "PUT" || verb == "PATCH" ? notice-text
+             : verb == "DELETE" ? danger : text-dim;
+    }
+
+    // Neutral controls, including the send button's surface and label.
+    out property <color> accent-fill: is-dark ? #292c30 : #ffffff;
+    out property <color> accent-fill-hover: is-dark ? #33363a : #f6f8f7;
+    out property <color> accent-fill-pressed: is-dark ? #3b3e43 : #edefef;
+    out property <color> accent-edge: border-strong;
+    out property <color> on-accent-ink: accent;
+    out property <color> control-fill: is-dark ? #d6d9dd : #343c3d;
+    out property <color> control-ink: is-dark ? #24262a : #ffffff;
+
+    // Elevation.
+    out property <color> shadow: is-dark ? #00000066 : #262c2e24;
+    out property <length> elevation-1: 2px;
+    out property <length> elevation-2: 6px;
+
+    // Metrics.
+    out property <length> radius: 8px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-lg: 12px;
+    out property <length> sidebar-width: 240px;
+    out property <length> row-height: 30px;
+    out property <length> toolbar-height: 50px;
+    out property <length> assertion-inline-width: 600px;
+    // Share the key column with the heading so resizing keeps them aligned.
+    pure public function key-width(row-width: length) -> length {
+        return clamp((row-width - 64px) * 0.40, 90px, 180px);
+    }
+    out property <length> tabstrip-height: 34px;
+    out property <length> control-height: 32px;
+    // How short the request pane may get. Below this the URL bar and the tab
+    // strip have already used the height, and the editor is reduced to a slit
+    // - which is more confusing than showing nothing at all.
+    out property <length> request-min-height: 220px;
+    // What the response pane keeps when a response has arrived. Its own tables
+    // need room to be readable, not just to exist.
+    out property <length> response-min-height: 180px;
+    // What the response pane keeps before any response: only its tab strip, so
+    // the user can still see where results will appear while the request pane
+    // takes the rest of the window.
+    out property <length> response-strip-height: 40px;
+    // Draw focus without changing a control's measured size.
+    out property <length> focus-ring-width: 2px;
+    out property <length> focus-ring-gap: 1px;
+    // Spacing scale (4px grid).
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 20px;
+
+    // Icon scale. Every glyph is drawn at one of these three sizes so the icon
+    // column lines up across rows.
+    out property <length> icon-sm: 12px;
+    out property <length> icon-md: 15px;
+    out property <length> icon-lg: 22px;
+
+    // Type scale.
+    out property <length> font-xs: 12px;
+    out property <length> font-sm: 13px;
+    out property <length> font-md: 14px;
+    out property <length> font-lg: 16px;
+}
+
+// ---- Icons -----------------------------------------------------------------
+// Drawn as SVG paths, not font glyphs: `▸`/`✓` came from whatever font happened
+// to be active, so weight and metrics drifted between rows. These are fixed-size
+// vectors on the Theme.icon-* scale, which also keeps them legible in the small
+// sizes a tree uses.
+
+// Disclosure caret. Rotates rather than swapping glyphs, so the row never jumps.
+export component CaretIcon inherits Path {
+    in property <bool> expanded: false;
+    in property <length> size: Theme.icon-sm;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: Theme.text-faint;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: expanded
+        ? "M 3 6 L 8 11 L 13 6"
+        : "M 6 3 L 11 8 L 6 13";
+}
+
+// Check mark for enabled rows.
+export component CheckIcon inherits Path {
+    in property <length> size: Theme.icon-sm;
+    in property <color> tint: Theme.on-accent-ink;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: tint;
+    stroke-width: 2.4px;
+    fill: transparent;
+    commands: "M 3 8.5 L 6.5 12 L 13 4.5";
+}
+
+// Small downward triangle for the environment picker.
+export component ChevronDown inherits Path {
+    in property <length> size: Theme.icon-sm;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: Theme.text-faint;
+    stroke-width: 0px;
+    commands: "M 4 6 L 12 6 L 8 11 Z";
+}
+
+/// A plus sign, drawn rather than typed. `+` (U+002B) and `＋` (U+FF0B) are
+/// different characters with different weights and baselines, so a label mixing
+/// either with CJK text never lines up at small sizes.
+export component PlusIcon inherits Path {
+    in property <length> size: 10px;
+    in property <color> tint: Theme.text-faint;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: tint;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M 8 3 L 8 13 M 3 8 L 13 8";
+}
+
+// Three dots, the "more actions" affordance. Drawn rather than typed: `⋯`
+// (U+22EF) is missing from the fonts the app gets on Windows and rendered as
+// nothing, leaving a click target no one could see.
+export component MoreDots inherits Path {
+    in property <length> size: Theme.icon-sm;
+    in property <color> tint: Theme.text-dim;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: transparent;
+    stroke-width: 0px;
+    fill: tint;
+    commands: "M 3 8 A 1.35 1.35 0 1 0 5.7 8 A 1.35 1.35 0 1 0 3 8 Z M 6.65 8 A 1.35 1.35 0 1 0 9.35 8 A 1.35 1.35 0 1 0 6.65 8 Z M 10.3 8 A 1.35 1.35 0 1 0 13 8 A 1.35 1.35 0 1 0 10.3 8 Z";
+}
+
+// Panel toggle: two vertical bars with one filled, meaning "sidebar".
+export component SidebarIcon inherits Path {
+    in property <length> size: Theme.icon-md;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: Theme.text-dim;
+    stroke-width: 1.6px;
+    fill: transparent;
+    commands: "M 2 3 L 14 3 L 14 13 L 2 13 Z M 6 3 L 6 13";
+}
+
+// Outlined paper plane shared by the send action and the empty state.
+export component SendIcon inherits Path {
+    in property <length> size: Theme.icon-lg;
+    in property <color> tint: Theme.send-accent;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: tint;
+    stroke-width: 1.6px;
+    commands: "M 21 3 L 9 15 M 21 3 L 14 21 L 9 15 L 3 10 Z";
+}
+
+// A method badge: coloured per verb, fixed width so URLs line up.
+export component MethodBadge inherits Rectangle {
+    in property <string> method: "GET";
+    width: 62px;
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: transparent;
+
+    Text {
+        text: root.method;
+        color: Theme.method-color(root.method);
+        font-size: Theme.font-xs;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A "run" triangle, for the collection-run button.
+export component RunIcon inherits Path {
+    in property <length> size: Theme.icon-sm;
+    in property <color> tint: Theme.text-dim;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: tint;
+    stroke-width: 0px;
+    commands: "M 4 2.5 L 13 8 L 4 13.5 Z";
+}
+
+// The method badge as a control: a click target that opens the method list.
+//
+// The list itself is NOT drawn here: a layout clips its children, so a popup
+// inside the URL bar would be cut off. The view draws the list as a floating
+// overlay instead, and this component only owns the badge and the open state.
+export component MethodPicker inherits Rectangle {
+    in-out property <string> method: "GET";
+    in property <bool> selectable: true;
+    // The open list, top to bottom.
+    // The five common verbs plus a way out to anything else: extension verbs
+    // (PROPFIND, REPORT) are legal HTTP, and a fixed list would make them
+    // unreachable without editing the source.
+    in property <[string]> methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "自定义…"];
+    // Emitted when the badge is clicked; the view owns the popup's visibility
+    // because the popup must live outside the layout to avoid being clipped.
+    callback clicked();
+    width: 76px;
+    height: 34px;
+
+    // ---- the badge ----
+    Rectangle {
+        width: 76px;
+        height: 34px;
+        border-radius: Theme.radius-sm;
+        background: badge-touch.has-hover ? Theme.panel-hover : transparent;
+        border-width: 1px;
+        border-color: badge-touch.has-hover ? Theme.border-solid : transparent;
+        animate background { duration: 90ms; }
+
+        // The badge is a button whose value is the verb; the list it opens
+        // carries the choices.
+        accessible-role: button;
+        accessible-label: root.selectable ? "HTTP 方法，当前 \{root.method}" : "HTTP 方法，\{root.method}（只读）";
+
+        Text {
+            width: root.selectable ? max(parent.width - 15px, 0px) : parent.width;
+            text: root.method;
+            overflow: elide;
+            color: Theme.method-color(root.method);
+            font-size: Theme.font-xs;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        if root.selectable : ChevronDown {
+            x: parent.width - self.width - 5px;
+            y: (parent.height - self.height) / 2;
+            size: 13px;
+        }
+
+        badge-touch := TouchArea {
+            enabled: root.selectable;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// The floating method list, drawn over everything else.
+//
+// It lives outside any layout so it can overlap the request pane; the caller
+// positions it under the badge.
+export component MethodMenu inherits Rectangle {
+    // The same list the badge offers. Two separate defaults had drifted, so
+    // "自定义…" appeared on the badge but never in the menu.
+    in property <[string]> methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "自定义…"];
+    in property <string> selected: "GET";
+    callback chosen(string);
+    width: 116px;
+    height: root.methods.length * 32px + 10px;
+    border-radius: Theme.radius-sm;
+    background: Theme.panel-raised;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow;
+
+    VerticalLayout {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 0px;
+
+        for m in root.methods : Rectangle {
+            height: 32px;
+            background: m == root.selected ? Theme.panel-hover
+                      : item-touch.has-hover ? Theme.panel : transparent;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 7px;
+                alignment: start;
+
+                Text {
+                    text: m;
+                    color: Theme.method-color(m);
+                    font-size: Theme.font-sm;
+                    font-weight: m == root.selected ? 700 : 400;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                CheckIcon {
+                    visible: m == root.selected;
+                    tint: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            // The touch area comes AFTER the layout: in Slint the later
+            // sibling is painted on top, and a touch area underneath the text
+            // never sees the click.
+            item-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.chosen(m); }
+            }
+        }
+    }
+}
+
+// Keep the status legible beside timing and size on both response surfaces.
+export component StatusBadge inherits Rectangle {
+    in property <int> status: 200;
+    in property <string> label: "OK";
+    height: 26px;
+    background: transparent;
+    Rectangle {
+        x: (root.width - badge-text.preferred-width - 13px) / 2;
+        y: (root.height - self.height) / 2;
+        width: 7px;
+        height: 7px;
+        border-radius: 4px;
+        background: root.status >= 200 && root.status < 300 ? Theme.success
+                  : root.status >= 300 && root.status < 500 ? Theme.warning
+                  : Theme.danger;
+    }
+
+    badge-text := Text {
+        x: 13px;
+        width: parent.width - self.x;
+        text: "\{root.status} \{root.label}";
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    width: max(84px, badge-text.preferred-width + 26px);
+}
+
+// One assertion result row. Failed rows carry a red left edge so a failure is
+// visible without reading the text.
+export component ResultRow inherits Rectangle {
+    in property <string> name: "status is 200";
+    in property <bool> passed: true;
+    in property <string> detail: "";
+    height: max(root.passed ? 36px : 46px, content.preferred-height + 10px);
+    background: root.passed ? transparent : Theme.fail-surface;
+
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height;
+        background: root.passed ? transparent : Theme.danger;
+    }
+
+    content := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        spacing: 10px;
+
+        // Marker: a filled tick circle or an empty ring, not colour alone.
+        // The mark inside is a vector: `✓`/`✕` depend on a font having those
+        // code points, and on Windows they sometimes resolve to nothing.
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            y: (parent.height - self.height) / 2;
+            background: root.passed ? Theme.success-surface : Theme.danger-surface;
+
+            Path {
+                width: 11px;
+                height: 11px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: root.passed ? Theme.success : Theme.danger;
+                stroke-width: 2.4px;
+                fill: transparent;
+                commands: root.passed ? "M 3 8.5 L 6.5 12 L 13 4.5" : "M 4 4 L 12 12 M 12 4 L 4 12";
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            alignment: center;
+
+            Text {
+                text: root.name;
+                wrap: word-wrap;
+                color: root.passed ? Theme.text : Theme.fail-text;
+                font-size: Theme.font-sm;
+                font-weight: root.passed ? 500 : 600;
+                vertical-alignment: center;
+            }
+
+            if !root.passed : Text {
+                text: root.detail;
+                wrap: word-wrap;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.passed && root.detail != "" && root.detail != root.name : Text {
+            text: root.detail;
+            max-width: root.width * 0.38;
+            wrap: word-wrap;
+            horizontal-alignment: end;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A busy indicator: three dots that pulse in sequence.
+//
+// A spinner beats a text label here because the label ("发送中…") has to be
+// read, while the motion only has to be noticed. The dots cycle on a timer
+// the component drives itself, so the host does not have to.
+export component Spinner inherits Rectangle {
+    in property <color> tint: Theme.on-accent-ink;
+    in property <length> dot-size: 5px;
+    width: 26px;
+    height: 12px;
+
+    // The phase advances on a repeating timer; each dot lights up in turn.
+    property <int> phase: 0;
+
+    Timer {
+        interval: 140ms;
+        running: true;
+        triggered => { root.phase = (root.phase + 1) - ((root.phase + 1) / 3) * 3; }
+    }
+
+    for i in 3 : Rectangle {
+        x: i * 9px + 3px;
+        y: (parent.height - self.height) / 2;
+        width: root.dot-size;
+        height: root.dot-size;
+        border-radius: root.dot-size / 2;
+        // The active dot is bright; the others fade back.
+        background: i == root.phase ? root.tint : root.tint;
+        opacity: i == root.phase ? 1.0 : 0.28;
+        animate opacity { duration: 120ms; easing: ease-out; }
+    }
+}
+
+// A quiet toolbar / secondary button: no fill at rest, a soft pill on hover.
+export component GhostButton inherits Rectangle {
+    in property <string> label: "button";
+    // Size to the label instead of a fixed box. A fixed width leaves invisible
+    // space beside a short label, so two buttons with different label lengths
+    // end up visibly a different distance apart.
+    in property <bool> auto-width: false;
+    in property <bool> active: false;
+    in property <bool> disabled: false;
+    in property <color> tint: Theme.text-dim;
+    callback clicked;
+    // A real tab stop: Enter and Space activate the button, and `focus()`
+    // from a parent callback lands on the button itself.
+    forward-focus: trigger;
+    height: Theme.control-height;
+    // `auto-width` only reports the width the label wants; the caller sets
+    // `width` from it. Setting the width here as well would make the two
+    // bindings loop.
+    out property <length> label-width: measure.preferred-width + 20px;
+    // No `min-width`: a floor wider than the label leaves an invisible gap
+    // beside short labels, so two buttons of different label length end up a
+    // different distance apart.
+    border-radius: Theme.radius-sm;
+    animate background { duration: 120ms; easing: ease-out; }
+    background: root.active ? Theme.accent-soft
+              : touch.has-hover && !root.disabled ? Theme.panel-hover
+              : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+
+    trigger := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !root.disabled { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // The focus ring uses a second inset outline so the measured size never
+    // changes when a button gains focus.
+    if trigger.has-focus : Rectangle {
+        x: 1px; y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-width: Theme.focus-ring-width;
+        border-color: Theme.focus-ring;
+        border-radius: Theme.radius-sm;
+    }
+
+    // A transparent copy measures the label. It must not be `visible: false`:
+    // an invisible element takes part in no layout, so its preferred width
+    // would be 0 and the button would collapse.
+    measure := Text {
+        text: root.label;
+        font-size: Theme.font-sm;
+        font-weight: root.active ? 600 : 500;
+        opacity: 0;
+        width: 0px;
+        height: 0px;
+    }
+
+    Text {
+        text: root.label;
+        color: root.active ? Theme.accent
+             : root.disabled ? Theme.text-faint
+             : touch.has-hover ? Theme.text : root.tint;
+        font-size: Theme.font-sm;
+        font-weight: root.active ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        enabled: !root.disabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A tab in a page strip: underline indicator, weight change, no fill.
+export component TabButton inherits Rectangle {
+    in property <string> label: "tab";
+    in property <bool> active: false;
+    callback clicked;
+    height: 36px;
+    background: transparent;
+    accessible-role: tab;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text
+                 : tab-touch.has-hover ? Theme.text-dim : Theme.text-faint;
+            font-size: Theme.font-sm;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: min(32px, max(parent.width - 20px, 0px));
+        height: 2px;
+        y: parent.height - 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.brand-accent : transparent;
+    }
+
+    tab-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Line glyphs for menu entries and section headers. One 16x16 grid, 1.5px
+// strokes, `currentColor` via `tint` so each menu decides its own colour.
+export component MenuGlyph inherits Path {
+    in property <int> kind: 0;
+    in property <color> tint: Theme.text-dim;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: transparent;
+    stroke: tint;
+    stroke-width: 1.4px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: kind == 0 ? "M 9.5 2.5 L 4 2.5 L 4 13.5 L 9.5 13.5 M 7 8 L 13.5 8 M 11 5.5 L 13.5 8 L 11 10.5"
+        : kind == 1 ? "M 2.5 5 L 2.5 12.5 L 13.5 12.5 L 13.5 5 L 8.5 5 L 7 3.2 L 2.5 3.2 Z"
+        : kind == 2 ? "M 5.5 2.5 L 2.5 2.5 L 2.5 5.5 M 10.5 2.5 L 13.5 2.5 L 13.5 5.5 M 13.5 10.5 L 13.5 13.5 L 10.5 13.5 M 5.5 13.5 L 2.5 13.5 L 2.5 10.5 M 5.5 8 L 10.5 8"
+        : kind == 3 ? "M 8 2.2 L 13.2 4.6 L 13.2 8.4 C 13.2 11.2 11 12.9 8 14 C 5 12.9 2.8 11.2 2.8 8.4 L 2.8 4.6 Z M 5.5 8.2 L 7.3 10 L 10.8 6.3"
+        : kind == 4 ? "M 8 4 L 8 8 L 11 9.6 M 8 1.8 A 6.2 6.2 0 1 1 7.99 1.8 Z"
+        : kind == 5 ? "M 5 3 L 12.5 8 L 5 13 Z"
+        : kind == 6 ? "M 8 2.2 L 8 9.8 M 5.2 7 L 8 9.8 L 10.8 7 M 2.5 11.5 L 2.5 13.5 L 13.5 13.5 L 13.5 11.5"
+        : kind == 7 ? "M 8 9.8 L 8 2.2 M 5.2 5 L 8 2.2 L 10.8 5 M 2.5 11.5 L 2.5 13.5 L 13.5 13.5 L 13.5 11.5"
+        : kind == 8 ? "M 2.5 4.5 L 13.5 4.5 M 2.5 8 L 13.5 8 M 2.5 11.5 L 13.5 11.5 M 6 3 L 6 6 M 10 6.5 L 10 9.5 M 6 10 L 6 13"
+        : kind == 9 ? "M 10.8 2.6 L 13.4 5.2 L 5.4 13.2 L 2.2 13.8 L 2.8 10.6 Z"
+        : kind == 10 ? "M 5.5 5.5 L 13 5.5 L 13 13 L 5.5 13 Z M 3 10.5 L 3 3 L 10.5 3"
+        : kind == 11 ? "M 3 4.5 L 13 4.5 M 6 4.5 L 6 2.8 L 10 2.8 L 10 4.5 M 4.3 4.5 L 5 13.2 L 11 13.2 L 11.7 4.5 M 6.7 7 L 6.7 10.8 M 9.3 7 L 9.3 10.8"
+        : kind == 12 ? "M 3 4.5 L 13 4.5 M 3 8 L 13 8 M 3 11.5 L 13 11.5"
+        : kind == 13 ? "M 2.5 5 L 13.5 5 M 2.5 11 L 13.5 11 M 6 2.5 L 6 13.5 M 10 2.5 L 10 13.5"
+        : "M 8 2.5 L 8 13.5 M 2.5 8 L 13.5 8";
+}
+
+// A command menu entry. `kind` picks the leading glyph:
+//   0 request  1 folder  2 project  3 environment  4 history  5 run
+//   6 import   7 export  8 settings   9 rename   10 copy   11 delete
+//  12 manage   13 check (selection row)
+export struct MenuEntry {
+    label: string,
+    hint: string,
+    shortcut: string,
+    icon: int,
+    trailing: string,
+    selected: bool,
+    danger: bool,
+    separator-before: bool,
+}
+
+// The command menu used by 新建 / 更多 / 环境 / 行操作.
+//
+// One row per action: a small line icon in a fixed 28px column, a title with
+// an optional one-line description underneath (or a trailing caption such as
+// the active environment), and an optional shortcut hint aligned right.
+// Selection rows (the environment picker) carry a check mark and a quiet
+// selected fill. Destructive rows tint only their glyph and label with the
+// semantic danger colour; nothing here uses a saturated block.
+export component MenuPanel inherits Rectangle {
+    in property <[MenuEntry]> entries: [];
+    in property <length> item-width: 264px;
+    in property <string> heading: "";
+    callback chosen(int, string);
+    width: root.item-width;
+    height: (root.heading == "" ? 0px : 28px)
+        + menu-list.preferred-height + 12px;
+    border-radius: Theme.radius;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.shadow;
+    clip: false;
+
+    menu-list := VerticalLayout {
+        y: 6px;
+        width: parent.width;
+        spacing: 0px;
+
+        if root.heading != "" : Text {
+            height: 28px;
+            x: 14px;
+            width: parent.width - 28px;
+            text: root.heading;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+            letter-spacing: 0.4px;
+        }
+
+        for entry[index] in root.entries : Rectangle {
+            property <bool> hovered: row-touch.has-hover;
+            height: entry.hint == "" ? 34px : 48px;
+
+            if entry.separator-before : Rectangle {
+                x: 10px;
+                y: 0px;
+                width: parent.width - 20px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            Rectangle {
+                x: 4px;
+                y: entry.separator-before ? 5px : 2px;
+                width: parent.width - 8px;
+                height: parent.height - (entry.separator-before ? 7px : 4px);
+                border-radius: Theme.radius-sm;
+                background: entry.selected ? Theme.accent-soft
+                          : row-touch.has-hover ? Theme.panel-hover
+                          : transparent;
+
+                MenuGlyph {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    kind: entry.icon;
+                    tint: entry.danger ? Theme.danger
+                        : entry.selected ? Theme.accent
+                        : row-touch.has-hover ? Theme.text
+                        : Theme.text-dim;
+                }
+
+                if entry.hint == "" : Text {
+                    x: 36px;
+                    width: parent.width - 36px - (entry.shortcut == "" ? 12px : 70px);
+                    height: parent.height;
+                    text: entry.label;
+                    color: entry.danger ? Theme.danger
+                         : row-touch.has-hover ? Theme.text
+                         : entry.selected ? Theme.accent : Theme.text;
+                    font-size: Theme.font-sm;
+                    font-weight: entry.selected ? 600 : 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if entry.hint != "" : VerticalLayout {
+                    x: 36px;
+                    y: 6px;
+                    width: parent.width - 36px - (entry.shortcut == "" ? 12px : 74px);
+                    spacing: 1px;
+                    alignment: start;
+
+                    Text {
+                        text: entry.label;
+                        color: entry.danger ? Theme.danger
+                             : row-touch.has-hover ? Theme.text : Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: entry.hint;
+                        color: Theme.text-faint;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
+                    }
+                }
+
+                if entry.trailing != "" && entry.shortcut == "" : Text {
+                    x: parent.width - self.width - 26px;
+                    width: 72px;
+                    height: parent.height;
+                    text: entry.trailing;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if entry.shortcut != "" : Text {
+                    x: parent.width - self.width - 12px;
+                    height: parent.height;
+                    text: entry.shortcut;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-xs;
+                    font-family: "Cascadia Mono, Consolas, Courier New";
+                    vertical-alignment: center;
+                }
+
+                if entry.selected : CheckIcon {
+                    x: parent.width - self.width - 10px;
+                    y: (parent.height - self.height) / 2;
+                    size: 13px;
+                    tint: Theme.accent;
+                }
+            }
+
+            row-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.chosen(index, entry.label); }
+            }
+        }
+    }
+}
+
+// A button with a leading icon, for actions that need a glyph to read as an
+// action rather than as a tab.
+export component IconButton inherits Rectangle {
+    in property <string> label: "运行集合";
+    in property <bool> active: false;
+    in property <bool> busy: false;
+    callback clicked;
+    width: 100px;
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    animate background { duration: 120ms; easing: ease-out; }
+    background: touch.has-hover && !root.active ? Theme.panel-hover
+              : root.active ? Theme.panel-raised
+              : transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: start;
+
+        if root.busy : Spinner {
+            tint: Theme.text-dim;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if !root.busy : RunIcon {
+            tint: root.active ? Theme.text : Theme.text-dim;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        enabled: !root.busy;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Reserve the plane for sending. Other dialog actions use neutral controls.
+export component PrimaryButton inherits Rectangle {
+    in property <string> label: "发送";
+    in property <bool> send-action: false;
+    accessible-role: button;
+    accessible-label: root.label;
+    // A busy button shows a spinner and refuses further clicks, so a slow
+    // request never looks like a dead button.
+    in property <bool> busy: false;
+    callback clicked;
+    forward-focus: trigger;
+    width: 92px;
+    height: Theme.control-height;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.accent-edge;
+    animate background { duration: 90ms; easing: ease-out; }
+    background: touch.pressed ? Theme.accent-fill-pressed
+              : touch.has-hover ? Theme.accent-fill-hover
+              : Theme.accent-fill;
+
+    trigger := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !root.busy { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if trigger.has-focus : Rectangle {
+        x: 1px; y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-width: Theme.focus-ring-width;
+        border-color: Theme.focus-ring;
+        border-radius: Theme.radius-sm;
+    }
+
+    // While the request is in flight the button shows a spinner instead of its
+    // label, so the control keeps its width and the pane does not reflow.
+    if root.busy : Spinner {
+        tint: Theme.on-accent-ink;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    if !root.busy : HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.send-action : SendIcon {
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            color: Theme.on-accent-ink;
+            text: root.label;
+            font-size: Theme.font-md;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        enabled: !root.busy;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Vertical hairline used between panes.
+export component Divider inherits Rectangle {
+    width: 1px;
+    background: Theme.border;
+}
+
+// Small section label used in the sidebar.
+export component SectionLabel inherits Text {
+    in property <string> caption: "项目";
+    text: root.caption;
+    color: Theme.text-faint;
+    font-size: Theme.font-xs;
+    font-weight: 700;
+    height: 26px;
+    vertical-alignment: center;
+    letter-spacing: 0.6px;
+}
+
+// A key/value row inside the params / headers table.
+//
+// Cells are borderless at rest (the table reads as one calm surface); the box
+// appears on hover and the accent ring on focus, which is when a field needs
+// to announce itself. The key column yields space to values in split view.
+export component KeyValueRow inherits Rectangle {
+    in-out property <string> key: "";
+    in-out property <string> value: "";
+    in-out property <bool> enabled: true;
+    in property <int> row-index: 0;
+    callback toggled;
+    callback edited(string, string);
+    height: 38px;
+    animate background { duration: 120ms; easing: ease-out; }
+    background: row-touch.has-hover ? Theme.panel : transparent;
+
+    row-touch := TouchArea {
+        mouse-cursor: default;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        // Enable checkbox: the whole square is the click target.
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: root.enabled ? Theme.control-fill : Theme.border-strong;
+            background: root.enabled ? Theme.control-fill : transparent;
+            y: (parent.height - self.height) / 2;
+            accessible-role: switch;
+            accessible-label: "启用此行";
+            accessible-value: root.enabled ? "已启用" : "已停用";
+            animate background { duration: 100ms; }
+            animate border-color { duration: 100ms; }
+
+            check-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+
+            CheckIcon {
+                visible: root.enabled;
+                size: 11px;
+                tint: Theme.control-ink;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        // Key: a soft filled cell.
+        Rectangle {
+            width: Theme.key-width(root.width);
+            horizontal-stretch: 0;
+            y: (parent.height - self.height) / 2;
+            height: 30px;
+            background: key-touch.has-focus ? Theme.panel-raised
+                      : row-touch.has-hover ? Theme.panel-hover : transparent;
+            border-width: 1px;
+            border-color: key-touch.has-focus ? Theme.accent
+                        : row-touch.has-hover ? Theme.border : transparent;
+            border-radius: Theme.radius-sm;
+            animate background { duration: 100ms; }
+
+            key-touch := TextInput {
+                x: 9px;
+                width: parent.width - 18px;
+                height: parent.height;
+                text <=> root.key;
+                color: root.enabled ? Theme.text : Theme.text-faint;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.edited(root.key, root.value); }
+            }
+        }
+
+        // Value: fills the remaining width.
+        Rectangle {
+            horizontal-stretch: 1;
+            y: (parent.height - self.height) / 2;
+            height: 30px;
+            background: value-touch.has-focus ? Theme.panel-raised
+                      : row-touch.has-hover ? Theme.panel-hover : transparent;
+            border-width: 1px;
+            border-color: value-touch.has-focus ? Theme.accent
+                        : row-touch.has-hover ? Theme.border : transparent;
+            border-radius: Theme.radius-sm;
+            animate background { duration: 100ms; }
+
+            value-touch := TextInput {
+                x: 9px;
+                width: parent.width - 18px;
+                height: parent.height;
+                text <=> root.value;
+                color: root.enabled ? Theme.text-dim : Theme.text-faint;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.edited(root.key, root.value); }
+            }
+        }
+    }
+}
+
+// A labelled single-line field.
+//
+// The width is explicit for the same reason `KeyValueRow`'s cells are: Slint
+// sizes a TextInput to its text, and an empty field would measure zero — which
+// makes the whole row unclickable the moment the user clears it.
+export component LabeledField inherits Rectangle {
+    in property <string> caption: "";
+    in-out property <string> text: "";
+    in property <bool> secret: false;
+    in property <string> placeholder: "";
+    callback edited(string);
+
+    height: 56px;
+    min-width: 0px;
+    preferred-width: 380px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        spacing: 6px;
+
+        Text {
+            text: root.caption;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+        }
+
+        Rectangle {
+            height: 34px;
+            background: Theme.panel-raised;
+            border-width: 1px;
+            border-color: field-touch.has-focus ? Theme.accent : Theme.border;
+            border-radius: Theme.radius-sm;
+            animate border-color { duration: 110ms; }
+
+            // `TextInput` has no placeholder property, so the hint is a
+            // separate Text shown only while the field is empty and idle —
+            // otherwise it would sit on top of the caret.
+            if root.text == "" && !field-touch.has-focus : Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.text-faint;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            field-touch := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text <=> root.text;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.secret ? InputType.password : InputType.text;
+                edited => { root.edited(root.text); }
+            }
+        }
+    }
+}
+
+// The auth editor: one dropdown of kinds, plus the fields that kind needs.
+//
+// Only the fields for the selected kind are rendered. Showing all of them at
+// once would leave the user guessing which half applies, and a Basic password
+// box next to a Bearer token box reads as "fill both".
+export component AuthEditor inherits Rectangle {
+    in property <[string]> kinds: ["无", "继承", "Basic", "Bearer", "API Key"];
+    // Index into `kinds`; the model stores the kind, not the index.
+    in property <int> kind-index: 0;
+    in-out property <string> username: "";
+    in-out property <string> token: "";
+    in-out property <string> key-name: "";
+    // 0 = header, 1 = query — only meaningful for API Key.
+    in property <int> key-location: 0;
+    // Set when a credential could not reach the store: the edit still applies
+    // for this session, and the user has to be told rather than left guessing
+    // why the next launch forgot it.
+    in property <string> store-warning: "";
+    // `true` when the current scope has no auth of its own.
+    in property <bool> inheriting: false;
+
+    callback kind-changed(int);
+    callback credential-edited(string, string);
+    callback key-location-changed(int);
+
+    min-width: 0px;
+    preferred-width: 420px;
+    max-width: 420px;
+    horizontal-stretch: 1;
+    height: content.preferred-height;
+
+    content := VerticalLayout {
+        spacing: 12px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            height: 34px;
+
+            Text {
+                text: "类型";
+                color: Theme.text-dim;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                width: 44px;
+            }
+
+            kind-combo := ComboBox {
+                width: 190px;
+                model: root.kinds;
+                current-index: root.kind-index;
+                // `ComboBox` updates `current-index` on selection and then
+                // reports the label; the index is what the model stores.
+                selected(value) => { root.kind-changed(kind-combo.current-index); }
+            }
+        }
+
+        if root.kind-index == 0 : Text {
+            text: "此请求不发送鉴权信息";
+            color: Theme.text-faint;
+            font-size: Theme.font-sm;
+        }
+
+        if root.kind-index == 1 : Text {
+            text: root.inheriting
+                ? "继承上级：上级未配置鉴权，实际不会发送"
+                : "继承上级：使用所在文件夹或集合的鉴权配置";
+            color: root.inheriting ? Theme.warning : Theme.text-faint;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        if root.kind-index == 2 : VerticalLayout {
+            spacing: 6px;
+            LabeledField {
+                caption: "用户名";
+                text <=> root.username;
+                edited(value) => { root.credential-edited(value, root.token); }
+            }
+            LabeledField {
+                caption: "密码";
+                text <=> root.token;
+                secret: true;
+                placeholder: "由当前账户加密保存";
+                edited(value) => { root.credential-edited(root.username, value); }
+            }
+        }
+
+        if root.kind-index == 3 : LabeledField {
+            caption: "Token";
+            text <=> root.token;
+            secret: true;
+            placeholder: "由当前账户加密保存";
+            edited(value) => { root.credential-edited(root.username, value); }
+        }
+
+        if root.kind-index == 4 : VerticalLayout {
+            spacing: 6px;
+            LabeledField {
+                caption: "键名";
+                text <=> root.key-name;
+                placeholder: "X-API-Key";
+                edited(value) => { root.credential-edited(value, root.token); }
+            }
+            LabeledField {
+                caption: "值";
+                text <=> root.token;
+                secret: true;
+                placeholder: "由当前账户加密保存";
+                edited(value) => { root.credential-edited(root.key-name, value); }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text {
+                    text: "位置";
+                    color: Theme.text-faint;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                }
+                GhostButton {
+                    label: "请求头";
+                    width: 80px;
+                    active: root.key-location == 0;
+                    clicked => { root.key-location-changed(0); }
+                }
+                GhostButton {
+                    label: "查询参数";
+                    width: 88px;
+                    active: root.key-location == 1;
+                    clicked => { root.key-location-changed(1); }
+                }
+            }
+        }
+
+        if root.store-warning != "" : Text {
+            text: root.store-warning;
+            color: Theme.warning;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Pair target/path above operator/value when the two panes share a window.
+export component AssertionHeader inherits Rectangle {
+    private property <bool> stacked: root.width < Theme.assertion-inline-width;
+    height: 22px;
+    for heading[i] in ["目标", "路径", "运算符", "期望值"] : Text {
+        visible: !root.stacked || i < 2;
+        x: i == 0 ? 34px : i == 1 ? 170px : i == 2 ? 328px : 464px;
+        width: max(0px, parent.width - self.x);
+        text: root.stacked ? (i == 0 ? "目标 / 运算符" : "路径 / 期望值") : heading;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// One declarative assertion row: target, path, operator, expected value.
+//
+// The row is the unit of the assertion editor. Every field writes back
+// through a callback so the model stays the single source of truth — the row
+// itself holds no state of its own beyond the text the user is typing.
+export component AssertionRowView inherits Rectangle {
+    // `in-out` because the fields are edited in place: the text input writes
+    // back through the binding, then the `*-changed` callback reports it.
+    in-out property <string> target: "status";
+    in-out property <string> path: "";
+    in-out property <string> operator: "eq";
+    in-out property <string> expected: "";
+    in property <bool> enabled: true;
+    in property <string> error: "";
+    // The model behind the two dropdowns. The row does not own them: the
+    // caller owns the vocabulary, so the same row can edit an assertion
+    // whose target list differs from the default.
+    in property <[string]> targets: ["status", "header", "body", "responseTime"];
+    in property <[string]> operators: ["eq", "neq", "gt", "gte", "lt", "lte", "in", "notIn", "contains", "notContains", "matches", "type", "exists", "length"];
+    // The path field is meaningless for a target that has none.
+    in property <bool> path-enabled: true;
+    // The selected position inside `targets` / `operators`. `ComboBox` speaks
+    // indices while the model speaks names, so the caller does the translation:
+    // it owns both lists and already knows the answer. Slint has no
+    // `index-of`, and a function body cannot loop, so this cannot be derived
+    // inside the row.
+    in property <int> target-index: -1;
+    in property <int> operator-index: -1;
+
+    callback target-changed(string);
+    callback path-changed(string);
+    callback operator-changed(string);
+    callback expected-changed(string);
+    callback toggled();
+    callback removed();
+
+    private property <bool> stacked: root.width < Theme.assertion-inline-width;
+    private property <length> controls-height: root.stacked ? 84px : 46px;
+    private property <length> input-right: root.width - 44px;
+    height: root.controls-height + (root.error == "" ? 0px : error-message.preferred-height + 6px);
+    background: root.error != "" ? Theme.fail-surface : transparent;
+    border-radius: Theme.radius-sm;
+
+    // Enable checkbox: the whole square is the click target.
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        border-radius: Theme.radius-sm;
+        border-width: 1.5px;
+        border-color: root.enabled ? Theme.control-fill : Theme.border-strong;
+        background: root.enabled ? Theme.control-fill : transparent;
+        x: 10px;
+        y: 15px;
+        accessible-role: switch;
+        accessible-label: "启用此断言";
+        accessible-value: root.enabled ? "已启用" : "已停用";
+
+        check-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(); }
+        }
+
+        CheckIcon {
+            visible: root.enabled;
+            size: 11px;
+            tint: Theme.control-ink;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    // Target: a dropdown of the four places a response can be inspected.
+    ComboBox {
+        x: 34px;
+        y: 7px;
+        width: 128px;
+        height: 32px;
+        model: root.targets;
+        current-index: root.target-index;
+        selected(value) => { root.target-changed(value); }
+    }
+
+    // Path: where inside the target to look. Hidden for the targets that
+    // have no interior, so the row does not show a field that cannot be
+    // filled in.
+    Rectangle {
+        x: 170px;
+        y: 7px;
+        width: root.stacked ? max(0px, root.input-right - self.x) : 150px;
+        height: 32px;
+        visible: root.path-enabled;
+        background: Theme.panel-raised;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-sm;
+
+        TextInput {
+            width: parent.width - 12px;
+            x: 6px;
+            height: parent.height;
+            text <=> root.path;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.path-changed(root.path); }
+        }
+    }
+
+    if root.stacked && !root.path-enabled : Text {
+        x: 176px;
+        y: 7px;
+        width: max(0px, root.input-right - self.x);
+        height: 32px;
+        text: "无需路径";
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    // Operator: the comparison to perform.
+    ComboBox {
+        x: root.stacked ? 34px : 328px;
+        y: root.stacked ? 45px : 7px;
+        width: 128px;
+        height: 32px;
+        model: root.operators;
+        current-index: root.operator-index;
+        selected(value) => { root.operator-changed(value); }
+    }
+
+    // Expected value: the right-hand side of the comparison. `exists` is
+    // unary, so it needs no value.
+    Rectangle {
+        x: root.stacked ? 170px : 464px;
+        y: root.stacked ? 45px : 7px;
+        width: max(0px, root.input-right - self.x);
+        height: 32px;
+        background: Theme.panel-raised;
+        border-width: 1px;
+        border-color: root.error != "" ? Theme.danger : Theme.border;
+        border-radius: Theme.radius-sm;
+
+        TextInput {
+            width: parent.width - 12px;
+            x: 6px;
+            height: parent.height;
+            text <=> root.expected;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.expected-changed(root.expected); }
+        }
+    }
+
+    // Remove: a plain trash-free glyph button. The row disappears only
+    // after the model confirms the delete, so a misclick cannot lose work.
+    Rectangle {
+        x: root.width - 36px;
+        y: 10px;
+        accessible-role: button;
+        accessible-label: "删除断言";
+        width: 26px;
+        height: 26px;
+        border-radius: Theme.radius-sm;
+        background: remove-touch.has-hover ? Theme.panel-hover : transparent;
+
+        remove-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.removed(); }
+        }
+
+        Text {
+            text: "×";
+            color: remove-touch.has-hover ? Theme.danger : Theme.text-faint;
+            font-size: Theme.font-md;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Long validation messages wrap below the fields instead of hiding them.
+    error-message := Text {
+        visible: root.error != "";
+        x: 34px;
+        y: root.controls-height;
+        width: max(0px, parent.width - 44px);
+        height: self.preferred-height;
+        text: root.error;
+        color: Theme.fail-text;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+// Sidebar tree row with an optional disclosure arrow.
+export component TreeRow inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> selected: false;
+    in property <bool> expandable: true;
+    in property <bool> expanded: false;
+    in property <int> depth: 0;
+    callback clicked;
+    height: 32px;
+    animate background { duration: 120ms; easing: ease-out; }
+    background: root.selected ? Theme.accent-soft : (row-touch.has-hover ? Theme.panel-hover : transparent);
+
+    // Selection marker on the left edge.
+    Rectangle {
+        x: 0;
+        width: 2px;
+        y: 6px;
+        height: max(0px, parent.height - 12px);
+        border-radius: 1px;
+        background: root.selected ? Theme.brand-accent : transparent;
+    }
+
+    // The row is a list item whose selected state matters: a screen reader
+    // must announce which request is open, not just its name.
+    accessible-role: list-item;
+    accessible-label: root.selected ? "\{root.label}（已选中）" : root.label;
+
+    row-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px + root.depth * 14px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: start;
+
+        CaretIcon {
+            expanded: root.expanded;
+            visible: root.expandable;
+            y: (parent.height - self.height) / 2;
+        }
+
+        // Keeps rows without a caret aligned with rows that have one.
+        Rectangle {
+            width: Theme.icon-sm;
+            height: 1px;
+            visible: !root.expandable;
+        }
+
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-dim;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Table header for the params / headers tables.
+export component TableHeader inherits Rectangle {
+    in property <string> key-label: "键";
+    in property <string> value-label: "值";
+    height: 30px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        // Aligns with the checkbox column of KeyValueRow.
+        Rectangle { width: 16px; }
+
+        Text {
+            text: root.key-label;
+            width: Theme.key-width(root.width);
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.value-label;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// "+ 添加" row that ends a table.
+export component AddRow inherits Rectangle {
+    // The label only: the plus is drawn, not typed.
+    in property <string> caption: "添加一行";
+    callback clicked;
+    height: 36px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 42px;
+        spacing: 6px;
+        alignment: start;
+
+        PlusIcon {
+            tint: touch.has-hover ? Theme.accent : Theme.text-faint;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.caption;
+            color: touch.has-hover ? Theme.accent : Theme.text-faint;
+            font-size: Theme.font-sm;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Bottom-of-sidebar action bar.
+export component SidebarButton inherits Rectangle {
+    // The label only: the plus is drawn, not typed.
+    in property <string> caption: "新建集合";
+    callback clicked;
+    height: 40px;
+    background: touch.has-hover ? Theme.panel-raised : transparent;
+
+    Text {
+        x: 14px;
+        text: root.caption;
+        color: Theme.text-dim;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component InfoRow inherits Rectangle {
+    in property <string> key: "";
+    in property <string> value: "";
+    in property <bool> emphasise: false;
+    height: 34px;
+    animate background { duration: 120ms; easing: ease-out; }
+    background: row-touch.has-hover ? Theme.panel : transparent;
+
+    row-touch := TouchArea { mouse-cursor: text; }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+
+        Text {
+            text: root.key;
+            width: clamp((root.width - 52px) * 0.40, 90px, 220px);
+            color: root.emphasise ? Theme.accent : Theme.text-faint;
+            font-size: Theme.font-sm;
+            font-weight: root.emphasise ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.value;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component ConsoleLine inherits Rectangle {
+    in property <string> text: "";
+    // 0 = log, 1 = warn, 2 = error, 3 = script output
+    in property <int> level: 0;
+    height: 28px;
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 10px;
+        alignment: start;
+
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            y: (parent.height - self.height) / 2;
+            background: root.level == 2 ? Theme.danger
+                      : root.level == 1 ? Theme.warning
+                      : root.level == 3 ? Theme.accent
+                      : Theme.text-faint;
+        }
+
+        Text {
+            text: root.text;
+            color: root.level == 2 ? Theme.danger
+                 : root.level == 1 ? Theme.warning
+                 : Theme.text-dim;
+            font-size: Theme.font-sm;
+            font-family: root.level == 0 ? "Microsoft YaHei UI" : "Cascadia Mono, Consolas, Courier New";
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Share the scroll position between the native multi-line input and gutter.
+// The gutter creates just the visible labels, even for a large imported body.
+export component CodeEditor inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <bool> read-only: false;
+    in property <bool> show-gutter: true;
+    in property <length> line-height: 24px;
+    in property <length> floor-height: 120px;
+    callback edited(string);
+
+    // Slint counts grapheme clusters: CRLF counts as one. Duplicating each
+    // LF adds exactly one cluster for LF and CRLF, including blank last lines.
+    out property <int> line-count: 1 + root.text.replace-all("\n", "\n\n").character-count
+        - root.text.character-count;
+    private property <length> gutter-width: !root.show-gutter ? 0px
+        : root.line-count >= 1000 ? 46px : root.line-count >= 100 ? 38px : 32px;
+    private property <length> row-step: max(1px, editor.preferred-height / max(1, root.line-count));
+    private property <int> first-line: max(0, floor(-viewport.content-y / root.row-step));
+    private property <int> visible-lines: max(0, min(root.line-count - root.first-line,
+        ceil(viewport.visible-height / root.row-step) + 1));
+    min-height: root.floor-height;
+    background: Theme.panel;
+    border-width: editor.has-focus ? 1px : 0px;
+    border-color: Theme.border-solid;
+    border-radius: Theme.radius-sm;
+    forward-focus: editor;
+
+    // TextInput accepts a factor relative to the font's actual line height.
+    // Measure that height with the same font, including any system fallback.
+    probe := Text {
+        visible: false;
+        text: "Mg";
+        font-family: editor.font-family;
+        font-size: editor.font-size;
+    }
+
+    if root.show-gutter : Rectangle {
+        x: 0;
+        y: 8px;
+        width: root.gutter-width;
+        height: viewport.visible-height;
+        clip: true;
+        for i in root.visible-lines : Text {
+            x: 0;
+            y: (i + root.first-line) * root.row-step + viewport.content-y;
+            width: parent.width - 5px;
+            height: root.row-step;
+            text: "\{i + root.first-line + 1}";
+            color: Theme.editor-line-number;
+            font-size: Theme.font-xs;
+            font-family: editor.font-family;
+            horizontal-alignment: end;
+            vertical-alignment: center;
+        }
+    }
+
+    ContextMenuArea {
+        x: root.gutter-width + 8px;
+        y: 8px;
+        width: max(0px, parent.width - self.x - 6px);
+        height: max(0px, parent.height - 16px);
+
+        Menu {
+            if !root.read-only : MenuItem { title: "撤销"; activated => { editor.undo(); } }
+            if !root.read-only : MenuItem { title: "重做"; activated => { editor.redo(); } }
+            if !root.read-only : MenuSeparator { }
+            if !root.read-only : MenuItem { title: "剪切"; enabled: editor.has-selection; activated => { editor.cut(); } }
+            MenuItem { title: "复制"; enabled: editor.has-selection; activated => { editor.copy(); } }
+            if !root.read-only : MenuItem { title: "粘贴"; activated => { editor.paste(); } }
+            MenuItem { title: "全选"; enabled: root.text != ""; activated => { editor.select-all(); } }
+        }
+
+        if root.text == "" && !editor.has-focus : Text {
+            text: root.placeholder;
+            height: root.line-height;
+            font-size: editor.font-size;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        viewport := ScrollView {
+            content-width: max(self.visible-width, editor.preferred-width + 4px);
+            content-height: max(self.visible-height, root.line-count * root.row-step);
+
+            editor := TextInput {
+                text <=> root.text;
+                read-only: root.read-only;
+                single-line: false;
+                wrap: no-wrap;
+                page-height: viewport.visible-height;
+                font-family: "Cascadia Mono";
+                font-size: 15px;
+                color: Theme.text;
+                line-height-factor: root.line-height / max(1px, probe.preferred-height);
+                selection-background-color: Theme.control-fill;
+                selection-foreground-color: Theme.control-ink;
+                edited => { root.edited(self.text); }
+
+                // A cursor move outside the viewport reveals the whole line.
+                cursor-position-changed(pos) => {
+                    let left = clamp(-viewport.content-x,
+                        min(pos.x, pos.x + 3px - viewport.visible-width), pos.x);
+                    let top = clamp(-viewport.content-y,
+                        min(pos.y, pos.y + root.row-step - viewport.visible-height), pos.y);
+                    viewport.content-x = -clamp(left, 0px, viewport.content-width - viewport.visible-width);
+                    viewport.content-y = -clamp(top, 0px, viewport.content-height - viewport.visible-height);
+                }
+            }
+        }
+    }
+}

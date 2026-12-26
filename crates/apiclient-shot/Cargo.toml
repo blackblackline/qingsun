@@ -1,0 +1,27 @@
+[package]
+name = "apiclient-shot"
+version.workspace = true
+license.workspace = true
+description = "Offline renderer for Qingsun desktop UI checks"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# An offscreen screenshot tool.
+#
+# It renders the real `MainWindow` component into a PNG **without ever creating
+# an OS window**, so it never steals focus, never flashes on screen, and can run
+# while the user works.
+#
+# The dependency set is deliberately minimal and is NOT part of the UI crate:
+# `cargo xtask check-deps` guards `apiclient-ui`'s tree, and this tool must not
+# be able to add a GPU path to it.
+
+[dependencies]
+apiclient-ui = { path = "../apiclient-ui" }
+slint = { version = "1.19", default-features = false, features = [
+    "compat-1-2",
+    "std",
+    "renderer-software",
+] }
+png = "0.18"

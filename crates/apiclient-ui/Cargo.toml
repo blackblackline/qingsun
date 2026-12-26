@@ -1,0 +1,42 @@
+[package]
+name = "apiclient-ui"
+version.workspace = true
+license.workspace = true
+description = "Qingsun desktop API client for Windows"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "apiclient_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "apiclient"
+path = "src/main.rs"
+
+[dependencies]
+apiclient-core = { path = "../apiclient-core" }
+slint.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1.11", features = ["v4"] }
+tokio = { version = "1.43", default-features = false, features = ["rt", "time", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+# Needed to read the HWND Slint created; version tracks Slint's own.
+# Must match the version Slint exposes through `raw-window-handle-06`.
+raw-window-handle-06 = { package = "raw-window-handle", version = "0.6" }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+wiremock = { workspace = true }
+tokio = { version = "1.43", default-features = false, features = ["rt", "time", "macros"] }
+# Slint's own headless testing backend. It renders no pixels and needs no
+# window server, so the UI can be driven in CI on a machine with no display.
+# The exact version is pinned: the crate is internal to Slint and does not
+# follow semver, so it must match the Slint version in the lockfile.
+i-slint-backend-testing = "=1.19.1"

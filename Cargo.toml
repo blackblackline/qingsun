@@ -1,0 +1,87 @@
+[workspace]
+members = [
+    "crates/apiclient-core",
+    "crates/apiclient-dpapi",
+    "crates/apiclient-ui",
+    "crates/apiclient-shot",
+    "xtask",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition = "2024"
+rust-version = "1.95"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+regex = "1.11"
+rquickjs = { version = "0.15", default-features = false, features = [
+    "std",
+    "loader",
+    "macro",
+] }
+keyring = { version = "4.2", default-features = false, features = ["v1"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+zeroize = "1"
+# Logging. `tracing-subscriber` keeps its default `fmt` + `registry` features
+# (the file layer needs both) and adds `env-filter` for `RUST_LOG`.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+tokio = { version = "1.43", features = ["rt-multi-thread", "time", "macros", "sync"] }
+url = "2.5"
+wiremock = "0.6"
+reqwest = { version = "0.13", default-features = false, features = [
+    "rustls",
+    "http2",
+    "charset",
+    "system-proxy",
+    "json",
+    "form",
+    "multipart",
+    "stream",
+    "cookies",
+    "gzip",
+    "brotli",
+    "deflate",
+    "zstd",
+] }
+
+# Slint drives the UI. The software renderer is deliberate and load-bearing: it
+# never creates a GPU context, so the vendor graphics driver is never mapped into
+# the process. egui's GL path loaded `amdxc64.dll` (135 MB) and `atio6axx.dll`
+# (80 MB) on this machine; measured private memory was 183 MB. With Slint's
+# software renderer the same three-pane UI sits at 7-10 MB.
+#
+# Do NOT add `renderer-femtovg`, `renderer-skia`, or `backend-winit` GPU variants:
+# ./xtask check-deps fails if any of them appears in the UI dependency tree.
+slint = { version = "1.19", default-features = false, features = [
+    "compat-1-2",
+    "std",
+    "backend-winit",
+    "renderer-software",
+    # Exposes the native HWND so the title bar can be themed. This is an API
+    # surface only; it pulls in no renderer and does not create a GPU context.
+    "raw-window-handle-06",
+] }
+
+# Only for `DwmSetWindowAttribute`, which turns the native title bar dark. The
+# system theme is light on this machine, so the OS paints a cream title bar above
+# an almost-black app. Already present transitively via Slint, so this adds no
+# new binary weight.
+[workspace.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    # Clipboard export (cURL/snippets, Postman JSON): CF_UNICODETEXT via the
+    # data-exchange + memory + OLE APIs.
+    "Win32_System_DataExchange",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+]

@@ -1,0 +1,66 @@
+import { Theme } from "theme.slint";
+
+// A window-sized hit shield with a dialog centred in the *editor* rather than
+// in the whole window: the docked navigation keeps its column, so the panel
+// never hides the tree the user opened it from.
+//
+// Three jobs in one component:
+//   * the scrim swallows every click that is not on the panel, so a click
+//     meant for the editor behind a dialog cannot reach the send button;
+//   * the panel is centred in the free editor area and clamped to the
+//     window, so the close and confirm buttons are reachable even in the
+//     smallest window;
+//   * two focus guards bracket the content, so Tab and Shift+Tab cycle
+//     inside the panel instead of escaping to the workspace behind it.
+export component ModalSurface inherits Rectangle {
+    in property <length> editor-left;
+    in property <color> surface: Theme.panel-raised;
+    in property <length> preferred-panel-width: 540px;
+    in property <length> preferred-panel-height: 340px;
+    // Which control takes the first and the last Tab stop.
+    callback focus-first();
+    callback focus-last();
+    // The caller pins this to the window; a component root cannot read
+    // `parent`, so the size arrives with the placement.
+    background: Theme.mode == 0 ? #07080aa6 : #23272a38;
+
+    // The scrim. Declared before the panel so the panel wins the click
+    // where they overlap.
+    TouchArea { mouse-cursor: default; }
+
+    panel := Rectangle {
+        x: root.editor-left + (root.width - root.editor-left - self.width) / 2;
+        y: Theme.toolbar-height + (root.height - Theme.toolbar-height - self.height) / 2;
+        width: min(root.preferred-panel-width, max(root.width - root.editor-left - 32px, 360px));
+        height: min(root.preferred-panel-height, max(root.height - Theme.toolbar-height - 32px, 200px));
+        background: root.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.shadow;
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            clip: true;
+            VerticalLayout {
+                @children
+            }
+        }
+    }
+
+    // Focus guards. They are real tab stops: reaching one hands focus back
+    // to the first or the last control of the panel.
+    FocusScope {
+        x: 0px; y: 0px; width: 1px; height: 1px;
+        focus-changed-event => { if self.has-focus { root.focus-last(); } }
+    }
+    FocusScope {
+        x: 0px; y: 0px; width: 1px; height: 1px;
+        focus-changed-event => { if self.has-focus { root.focus-first(); } }
+    }
+
+    init => { root.focus-first(); }
+}

@@ -1,0 +1,5 @@
+[alias]
+xtask = "run --locked --package xtask --"
+
+# For affected Windows SDKs, set CARGO_TARGET_DIR to an ASCII path in
+# your own shell. Keep the checkout portable for other users and CI.

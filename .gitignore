@@ -1,0 +1,26 @@
+/target
+**/*.rs.bk
+
+# A development build may be launched directly beside a local workspace.
+**/workspace/
+**/*.dpapi
+**/*.apicollection.json
+**/*.postman_collection.json
+**/*.postman_environment.json
+**/*.pfx
+**/*.p12
+**/.env
+**/.env.*
+!**/.env.example
+**/.qingsun-install
+**/*.log
+**/__pycache__/
+**/*.pyc
+/dist/
+/.idea/
+/.vs/
+Thumbs.db
+.DS_Store
+
+# Superpowers SDD workspace (scratch; git history is the record)
+.superpowers/

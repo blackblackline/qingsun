@@ -1,0 +1,81 @@
+name: Windows checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use the pinned toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Compile all targets
+        run: cargo check --locked --workspace --all-targets
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check the renderer and script dependencies
+        run: cargo xtask check-deps
+      - name: Run the workspace tests
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Check theme contrast
+        run: python -B docs/qa/test_theme_contrast.py
+      - name: Check the Windows dependency inventory
+        run: python -B packaging/dependencies.py --check
+      - name: Validate the source archive
+        run: python -B packaging/source.py target/qingsun-source.zip
+      - name: Build the desktop executable
+        run: cargo build --locked --release -p apiclient-ui --bin apiclient
+      - name: Check signing safeguards offline
+        shell: pwsh
+        run: .\packaging\windows\test-signing.ps1
+      - name: Verify and extract portable NSIS 3.13
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          Invoke-WebRequest -Uri $url -OutFile 'nsis.zip' -MaximumRetryCount 3 -RetryIntervalSec 3
+          if ((Get-FileHash -LiteralPath 'nsis.zip' -Algorithm SHA256).Hash -ne $expected) {
+            throw 'NSIS 3.13 archive SHA256 mismatch'
+          }
+          Expand-Archive -LiteralPath 'nsis.zip' -DestinationPath .
+          if (!(Test-Path -LiteralPath '.\nsis-3.13\Bin\makensis.exe' -PathType Leaf)) {
+            throw 'Missing portable NSIS compiler'
+          }
+      - name: Verify registration cleanup and retry in a disposable hive
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP 'nsis-3.13\Bin\makensis.exe'
+          & .\packaging\windows\test.ps1 -MakeNSIS $compiler -AppExe .\target\release\apiclient.exe -OutDir (Join-Path $env:RUNNER_TEMP 'qs-hive') -Registration PrivateHive
+      - name: Require per-user installer registration
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP 'nsis-3.13\Bin\makensis.exe'
+          $app = Join-Path $env:GITHUB_WORKSPACE 'target\release\apiclient.exe'
+          $test = Join-Path $env:GITHUB_WORKSPACE 'packaging\windows\test.ps1'
+          & $test -MakeNSIS $compiler -AppExe $app -OutDir (Join-Path $env:RUNNER_TEMP 'qs-reg') -Registration Registered
+      - name: Require local uninstall under simulated registration denial
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP 'nsis-3.13\Bin\makensis.exe'
+          $app = Join-Path $env:GITHUB_WORKSPACE 'target\release\apiclient.exe'
+          $test = Join-Path $env:GITHUB_WORKSPACE 'packaging\windows\test.ps1'
+          & $test -MakeNSIS $compiler -AppExe $app -OutDir (Join-Path $env:RUNNER_TEMP 'qs-deny') -Registration SimulatedDenial

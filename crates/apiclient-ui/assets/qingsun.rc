@@ -1,0 +1,3 @@
+// 青隼 Qingsun application icon (Explorer / file properties).
+// Compiled to qingsun.res by rc.exe; linked into apiclient.exe by build.rs.
+1 ICON "qingsun.ico"
