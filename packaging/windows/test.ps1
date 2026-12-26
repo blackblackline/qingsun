@@ -109,8 +109,16 @@ function Assert-Registration([string]$Phase) {
     if (!$expectsEntry) {
         Assert-SetupState (!(Test-Path -LiteralPath $registry) -and $state -contains 'registration=5') "$Phase records access denied with no partial entry"
         Assert-SetupState (Test-Path -LiteralPath $uninstallLink) "$Phase provides a fallback shortcut"
-        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($uninstallLink)
-        Assert-SetupState ($link.TargetPath -eq $uninstall -and !$link.Arguments) "$Phase shortcut targets the interactive uninstaller"
+        # Read the existing link with the Windows Shell. WScript.Shell can
+        # convert Chinese paths through the host's ANSI code page.
+        $folder = (New-Object -ComObject Shell.Application).NameSpace($install)
+        $link = $folder.ParseName('uninstall-test.lnk').GetLink
+        $target = $link.Path
+        $arguments = $link.Arguments
+        if (!$target -or $target -ne $uninstall -or $arguments) {
+            throw "Unexpected $Phase uninstall link. Target=[$target] Expected=[$uninstall] Arguments=[$arguments]"
+        }
+        Assert-SetupState (Test-Path -LiteralPath $target -PathType Leaf) "$Phase shortcut targets the interactive uninstaller"
         return
     }
     $record = Get-TestRegistration

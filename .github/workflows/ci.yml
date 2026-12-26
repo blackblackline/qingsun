@@ -50,6 +50,15 @@ jobs:
           if (!$verified -or !(Test-Path -LiteralPath '.\nsis-3.13\Bin\makensis.exe' -PathType Leaf)) {
             throw 'Unable to obtain the pinned NSIS 3.13 compiler'
           }
+      # Exercise the actual NSIS uninstaller on the runner's locale before
+      # the Rust build. The full suite below repeats this with the release EXE.
+      - name: Check Unicode uninstall shortcuts with a small test payload
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP 'nsis-3.13\Bin\makensis.exe'
+          $payload = Join-Path $env:RUNNER_TEMP 'qs-fixture.bin'
+          Set-Content -LiteralPath $payload -Value 'Qingsun installer smoke test' -Encoding ascii
+          & .\packaging\windows\test.ps1 -MakeNSIS $compiler -AppExe $payload -OutDir (Join-Path $env:RUNNER_TEMP 'qs-smoke') -Registration SimulatedDenial
       - name: Use the pinned toolchain
         run: rustup show active-toolchain
       - name: Check formatting
