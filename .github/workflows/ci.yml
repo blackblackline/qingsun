@@ -17,9 +17,39 @@ jobs:
       CARGO_INCREMENTAL: "0"
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify and extract portable NSIS 3.13
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $verified = $false
+          # A download redirect can return an HTML page with status 200.
+          # Each mirror must supply exactly the pinned upstream archive.
+          foreach ($mirror in 'master.dl.sourceforge.net', 'pilotfiber.dl.sourceforge.net', 'downloads.sourceforge.net') {
+            $url = "https://$mirror/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+            $archive = "$mirror.zip"
+            curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time 90 --output $archive $url
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "NSIS download failed from $mirror (curl $LASTEXITCODE)"
+              continue
+            }
+            $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+            if ($hash -ne $expected) {
+              Write-Warning "Rejected NSIS download from $mirror (SHA-256 $hash)"
+              continue
+            }
+            Write-Output "Verified NSIS 3.13 from $mirror"
+            Expand-Archive -LiteralPath $archive -DestinationPath .
+            $verified = $true
+            break
+          }
+          if (!$verified -or !(Test-Path -LiteralPath '.\nsis-3.13\Bin\makensis.exe' -PathType Leaf)) {
+            throw 'Unable to obtain the pinned NSIS 3.13 compiler'
+          }
       - name: Use the pinned toolchain
         run: rustup show active-toolchain
       - name: Check formatting
@@ -43,21 +73,6 @@ jobs:
       - name: Check signing safeguards offline
         shell: pwsh
         run: .\packaging\windows\test-signing.ps1
-      - name: Verify and extract portable NSIS 3.13
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $url = 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
-          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
-          Invoke-WebRequest -Uri $url -OutFile 'nsis.zip' -MaximumRetryCount 3 -RetryIntervalSec 3
-          if ((Get-FileHash -LiteralPath 'nsis.zip' -Algorithm SHA256).Hash -ne $expected) {
-            throw 'NSIS 3.13 archive SHA256 mismatch'
-          }
-          Expand-Archive -LiteralPath 'nsis.zip' -DestinationPath .
-          if (!(Test-Path -LiteralPath '.\nsis-3.13\Bin\makensis.exe' -PathType Leaf)) {
-            throw 'Missing portable NSIS compiler'
-          }
       - name: Verify registration cleanup and retry in a disposable hive
         shell: pwsh
         run: |
