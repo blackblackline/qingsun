@@ -14,7 +14,11 @@ if ($setup.BaseName -notmatch '^TestOnly-([a-f0-9]{10})$') { throw 'Expected an 
 $id = $Matches[1]
 $registry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Qingsun.Test.$id"
 $dir = Join-Path $setup.DirectoryName "QA $id"
-$install = Join-Path $dir '自定义目录 青隼'
+# Keep the TEST_BUILD default unused so an ignored /D= cannot pass the test.
+$defaultInstall = Join-Path $dir '自定义目录 青隼'
+$install = Join-Path $dir '自选目录 甲'
+$alternate = Join-Path $dir '自选目录 乙'
+$alternateUninstall = Join-Path $alternate '卸载青隼.exe'
 $workspace = Join-Path $install 'workspace'
 $app = Join-Path $install 'apiclient.exe'
 $uninstall = Join-Path $install '卸载青隼.exe'
@@ -69,13 +73,14 @@ function Get-TestRegistration([string]$ChildAction = '') {
     }
 }
 function Invoke-InstallerTest([string]$Exe, [string]$Arguments, [int]$Expected = 0) {
-    if (($Exe -ne $setup.FullName) -and ($Exe -ne $uninstall)) { throw 'Unexpected test executable' }
-    if ($Exe -eq $uninstall) {
+    if ($Exe -ne $setup.FullName) {
+        if ($Exe -notin @($uninstall, $alternateUninstall)) { throw 'Unexpected test executable' }
         # Run a private copy so NSIS need not relaunch. The actual child status
         # (including a refused delete) is then observable to the test.
+        $Arguments = "/S _?=$([IO.Path]::GetDirectoryName($Exe))"
+        $source = $Exe
         $Exe = Join-Path $dir 'qa-uninstall.exe'
-        Copy-Item -LiteralPath $uninstall -Destination $Exe -Force
-        $Arguments = "/S _?=$install"
+        Copy-Item -LiteralPath $source -Destination $Exe -Force
     }
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $Exe
@@ -88,6 +93,7 @@ function Invoke-InstallerTest([string]$Exe, [string]$Arguments, [int]$Expected =
     if ($p.ExitCode -ne $Expected) {
         Get-Content -LiteralPath (Join-Path $setup.DirectoryName "diag-$id.log") -ErrorAction SilentlyContinue | Out-Host
         throw "Unexpected installer result $($p.ExitCode), expected $Expected in $dir" }
+    if (Test-Path -LiteralPath $defaultInstall) { throw "Unexpected write to TEST_BUILD default: $defaultInstall" }
 }
 function Assert-SetupState([bool]$Ok, [string]$Check) {
     if (!$Ok) { throw "Failed: $Check in $dir" }
@@ -103,15 +109,21 @@ Invoke-InstallerTest $setup.FullName "/S /D=$nested" 2
 Assert-SetupState (!(Test-Path -LiteralPath $nested)) 'test package refuses destinations outside its allowed level'
 Invoke-InstallerTest $setup.FullName "/S /D=$foreign" 2
 Assert-SetupState (((Get-Content -LiteralPath $sentinel) -eq 'retain') -and !(Test-Path -LiteralPath $registry)) 'preview folder rejected'
-Invoke-InstallerTest $setup.FullName "/S /D=$install"
-function Assert-Registration([string]$Phase) {
-    $state = Get-Content -LiteralPath $marker -Force
+# The native Browse dialog can return a trailing separator. The persisted
+# path and subsequent upgrades must agree with the typed spelling.
+Invoke-InstallerTest $setup.FullName "/S /D=$install\"
+function Assert-Registration([string]$Phase, [string]$Destination = $install) {
+    $state = Get-Content -LiteralPath (Join-Path $Destination '.qingsun-install') -Force
+    $uninstallLink = Join-Path $Destination 'uninstall-test.lnk'
+    $uninstall = Join-Path $Destination '卸载青隼.exe'
+    $app = Join-Path $Destination 'apiclient.exe'
+    Assert-SetupState ($state -contains "directory=$Destination") "$Phase records the selected directory"
     if (!$expectsEntry) {
         Assert-SetupState (!(Test-Path -LiteralPath $registry) -and $state -contains 'registration=5') "$Phase records access denied with no partial entry"
         Assert-SetupState (Test-Path -LiteralPath $uninstallLink) "$Phase provides a fallback shortcut"
         # Read the existing link with the Windows Shell. WScript.Shell can
         # convert Chinese paths through the host's ANSI code page.
-        $folder = (New-Object -ComObject Shell.Application).NameSpace($install)
+        $folder = (New-Object -ComObject Shell.Application).NameSpace($Destination)
         $link = $folder.ParseName('uninstall-test.lnk').GetLink
         $target = $link.Path
         $arguments = $link.Arguments
@@ -125,18 +137,17 @@ function Assert-Registration([string]$Phase) {
     $status = $state | Where-Object { $_ -match '^registration=' }
     Assert-SetupState ($null -ne $record) "$Phase creates the uninstall entry ($Registration, $status)"
     Assert-SetupState ($state -contains 'registration=0' -and !(Test-Path -LiteralPath $uninstallLink)) "$Phase needs no fallback shortcut"
-    $identity = Get-Content -LiteralPath (Join-Path $install '.qingsun-install') -Force | Where-Object { $_ -match '^id=' }
+    $identity = $state | Where-Object { $_ -match '^id=' }
     Assert-SetupState ($record.InstallationId -and $identity -eq "id=$($record.InstallationId)" -and
-        $record.InstallLocation -eq $install -and $record.DisplayName -eq "青隼安装验收-$id" -and
+        $record.InstallLocation -eq $Destination -and $record.DisplayName -eq "青隼安装验收-$id" -and
         $record.DisplayIcon -eq $app -and $record.DisplayVersion -and $record.Publisher -eq '青隼' -and
         $record.NoModify -eq 1 -and $record.NoRepair -eq 1 -and
         $record.UninstallString -eq ('"' + $uninstall + '"')) "$Phase registers this installation and its quoted uninstaller"
 }
 Assert-Registration 'fresh install'
 if ($expectsEntry) {
-    $different = Join-Path $dir '其他目录'
-    Invoke-InstallerTest $setup.FullName "/S /D=$different" 2
-    Assert-SetupState (!(Test-Path -LiteralPath $different)) 'an explicit second destination does not redirect to the registered installation'
+    Invoke-InstallerTest $setup.FullName "/S /D=$alternate" 2
+    Assert-SetupState (!(Test-Path -LiteralPath $alternate)) 'an explicit second destination does not redirect to the registered installation'
 }
 Assert-SetupState ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath (Join-Path $install '.qingsun-install'))) 'custom directory and uninstaller'
 Assert-SetupState (Test-Path -LiteralPath (Join-Path $install 'menu-test.lnk')) 'shortcut'
@@ -157,11 +168,95 @@ try {
     [IO.File]::WriteAllBytes($marker,$markerBytes)
     [IO.File]::SetAttributes($marker,[IO.FileAttributes]::Hidden)
 }
-Invoke-InstallerTest $setup.FullName "/S /D=$install"
-Assert-SetupState ((Get-FileHash -LiteralPath $sample).Hash -eq $initial) 'in-place upgrade keeps data'
+function Get-UpgradeSnapshot {
+    Get-ChildItem -LiteralPath $install -Force -Recurse -File | Sort-Object FullName | ForEach-Object {
+        "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
+    }
+}
+function Assert-UpgradeBusy([string]$Phase) {
+    $before = @(Get-UpgradeSnapshot)
+    Invoke-InstallerTest $setup.FullName "/S /D=$install" 5
+    $notice = Get-Content -LiteralPath (Join-Path $setup.DirectoryName "diag-$id.log") -Raw
+    Assert-SetupState ($notice.Contains($install) -and $notice.Contains('青隼仍在运行') -and
+        $notice.Contains('保存工作并退出青隼')) "$Phase asks the user to save and exit the selected installation"
+    Assert-SetupState (!(Compare-Object $before @(Get-UpgradeSnapshot)) -and
+        ((Get-FileHash -LiteralPath $sample).Hash -eq $initial)) "$Phase leaves the installation and workspace untouched"
+}
+
+# Match WorkspaceLock on Windows. A PID in an unlocked file is harmless.
+$lockPath = Join-Path $workspace 'apiclient.lock'
+Set-Content -LiteralPath $lockPath -Value $PID -Encoding ascii
+$previous = Join-Path $install 'apiclient.previous'
+$heldLock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+try {
+    Assert-UpgradeBusy 'live workspace lock'
+    [IO.File]::WriteAllText($previous, 'unclaimed previous file')
+    Assert-UpgradeBusy 'live workspace lock with an earlier .previous file'
+} finally {
+    $heldLock.Dispose()
+}
+
+# Windows may permit renaming a running image while denying write access.
+$allowRename = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
+$mapped = [IO.File]::Open($previous, [IO.FileMode]::Open, [IO.FileAccess]::Read, $allowRename)
+try {
+    Assert-UpgradeBusy 'in-use previous image without a live workspace lock'
+} finally {
+    $mapped.Dispose()
+}
+function Assert-UpgradeConflict([string]$Phase, [int]$Expected = 2) {
+    $before = @(Get-UpgradeSnapshot)
+    Invoke-InstallerTest $setup.FullName "/S /D=$install" $Expected
+    Assert-SetupState (!(Compare-Object $before @(Get-UpgradeSnapshot)) -and
+        ([IO.File]::ReadAllText($previous) -eq 'unclaimed previous file') -and
+        ((Get-FileHash -LiteralPath $sample).Hash -eq $initial)) "$Phase preserves existing files and workspace"
+}
+foreach ($name in 'apiclient.rollback','apiclient.new','uninstall.new','uninstall.previous') {
+    $conflict = Join-Path $install $name
+    [IO.File]::WriteAllText($conflict, "unclaimed $name")
+    Assert-UpgradeConflict "conflicting $name"
+    Assert-SetupState ([IO.File]::ReadAllText($conflict) -eq "unclaimed $name") "conflicting $name stays intact"
+    [IO.File]::Move($conflict, (Join-Path $dir "saved-$name"))
+}
+foreach ($required in $app, $uninstall, (Join-Path $workspace '.qingsun-workspace')) {
+    $backup = Join-Path $dir 'missing-file-fixture'
+    [IO.File]::Move($required, $backup)
+    try {
+        Assert-UpgradeConflict "missing $([IO.Path]::GetFileName($required))"
+    } finally {
+        [IO.File]::Move($backup, $required)
+    }
+}
+# Force the second rename to fail after the program has been replaced.
+# Rollback must restore this installation, never the unrelated .previous.
+$heldUninstaller = [IO.File]::Open($uninstall, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+try {
+    Assert-UpgradeConflict 'rollback after an uninstaller rename failure' 3
+    Assert-SetupState ((Get-FileHash -LiteralPath $app).Hash -eq (Get-FileHash -LiteralPath $AppExe).Hash) 'rollback restores the original application'
+} finally {
+    $heldUninstaller.Dispose()
+}
+$mapped = [IO.File]::Open($app, [IO.FileMode]::Open, [IO.FileAccess]::Read, $allowRename)
+try {
+    Assert-UpgradeBusy 'renameable image without a live workspace lock'
+} finally {
+    $mapped.Dispose()
+}
+$otherLock = [IO.File]::Open((Join-Path $foreign 'workspace\apiclient.lock'), [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+try {
+    Invoke-InstallerTest $setup.FullName "/S /D=$install"
+} finally {
+    $otherLock.Dispose()
+}
+Assert-SetupState (((Get-FileHash -LiteralPath $sample).Hash -eq $initial) -and
+    ((Get-Content -LiteralPath $lockPath) -eq "$PID") -and
+    ([IO.File]::ReadAllText($previous) -eq 'unclaimed previous file') -and
+    !(Test-Path -LiteralPath (Join-Path $install 'apiclient.rollback')) -and
+    !(Test-Path -LiteralPath (Join-Path $install 'uninstall.previous'))) 'upgrade after exit preserves previous file and data, ignores stale PID and unrelated locks, and removes its own backups'
 Assert-Registration 'upgrade'
 $busyApp = [IO.File]::Open($app, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 try {
+    Assert-UpgradeBusy 'locked executable'
     Invoke-InstallerTest $uninstall '/S' 5
     Assert-SetupState ((Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $uninstall) -and
         (Get-FileHash -LiteralPath $sample).Hash -eq $initial) 'a locked program leaves data and uninstaller in place'
@@ -178,8 +273,36 @@ if ($privateHive) {
 }
 Invoke-InstallerTest $uninstall '/S'
 Assert-SetupState ($null -eq (Get-TestRegistration)) "removes the uninstall entry after retaining data ($Registration)"
+Assert-SetupState ([IO.File]::ReadAllText($previous) -eq 'unclaimed previous file') 'uninstall preserves an unrelated previous file'
+[IO.File]::Move($previous, (Join-Path $dir 'saved-previous-fixture'))
 Assert-SetupState (!(Test-Path -LiteralPath $uninstallLink) -and !(Test-Path -LiteralPath $marker)) 'removes its uninstall shortcut and identity on uninstall'
 Assert-SetupState ((Get-FileHash -LiteralPath $sample).Hash -eq $initial -and !(Test-Path -LiteralPath $registry) -and !(Test-Path -LiteralPath $app) -and !(Test-Path -LiteralPath $uninstall) -and !(Test-Path -LiteralPath (Join-Path $install 'menu-test.lnk'))) 'uninstall defaults to retaining workspace'
+
+# A new destination must start empty even when a sibling retains user data.
+$retainedOwner = Join-Path $workspace '.qingsun-workspace'
+$retainedHash = (Get-FileHash -LiteralPath $retainedOwner).Hash
+$alternateWorkspace = Join-Path $alternate 'workspace'
+Assert-SetupState (!(Test-Path -LiteralPath $alternate)) 'second custom destination starts absent'
+New-Item -ItemType Directory -Path $alternate | Out-Null
+Invoke-InstallerTest $setup.FullName "/S /D=$alternate"
+Assert-Registration 'second custom installation' $alternate
+Assert-SetupState (((Get-FileHash -LiteralPath (Join-Path $alternate 'apiclient.exe')).Hash -eq (Get-FileHash -LiteralPath $AppExe).Hash) -and
+    (Test-Path -LiteralPath $alternateUninstall -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $alternate 'menu-test.lnk') -PathType Leaf)) 'second custom destination receives the program and shortcuts'
+Assert-SetupState ((Test-Path -LiteralPath (Join-Path $alternateWorkspace '.qingsun-workspace') -PathType Leaf) -and
+    @(Get-ChildItem -LiteralPath $alternateWorkspace -Force).Count -eq 1) 'second workspace contains only its ownership marker'
+Assert-SetupState (((Get-FileHash -LiteralPath $sample).Hash -eq $initial) -and !(Test-Path -LiteralPath $app) -and
+    !(Test-Path -LiteralPath $marker)) 'second install leaves the retained location uninstalled and its data intact'
+Set-Content -LiteralPath (Join-Path $alternate "qa-confirm-$id") -Value 'test'
+Invoke-InstallerTest $alternateUninstall '/S'
+Assert-SetupState ($null -eq (Get-TestRegistration)) "second uninstall removes its registration ($Registration)"
+foreach ($relative in 'workspace','apiclient.exe','卸载青隼.exe','.qingsun-install','menu-test.lnk','uninstall-test.lnk') {
+    Assert-SetupState (!(Test-Path -LiteralPath (Join-Path $alternate $relative))) "second uninstall removes $relative"
+}
+Assert-SetupState (((Get-FileHash -LiteralPath $sample).Hash -eq $initial) -and
+    ((Get-FileHash -LiteralPath $retainedOwner).Hash -eq $retainedHash) -and
+    (Test-Path -LiteralPath (Join-Path $workspace 'empty') -PathType Container)) 'clearing the second workspace preserves the first workspace and ownership'
+
 Invoke-InstallerTest $setup.FullName "/S /D=$install" 8
 Assert-SetupState (!(Test-Path -LiteralPath $app)) 'retained workspace requires confirmation'
 Set-Content -LiteralPath (Join-Path $workspace "qa-reuse-$id") -Value 'test'

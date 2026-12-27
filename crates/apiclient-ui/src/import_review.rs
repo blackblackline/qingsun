@@ -186,6 +186,45 @@ pub(crate) fn check_postman(
         .collect();
     unique_tree_ids(&mut collection.items, &mut seen);
     let document: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let result = review_requests(
+        &document,
+        collection,
+        &mut |request, path, reason, source| {
+            let original = serde_json::to_string_pretty(&source).map_err(|e| e.to_string())?;
+            hold(app, request, reason.clone(), &original)?;
+            skipped.push(format!(
+                "待核对「{path} / {}」{reason}。核对前无法发送。",
+                request.name
+            ));
+            Ok(())
+        },
+    );
+    if result.is_err() {
+        rollback(app, collection);
+    }
+    result
+}
+
+/// Run the same compatibility checks on a disposable model. No workspace or
+/// credential store is available here. Native projects carry their own reviews.
+pub(crate) fn preview_postman(
+    source: &str,
+    collection: &mut Collection,
+) -> Result<Option<usize>, String> {
+    let document: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let mut pending = 0;
+    let postman = review_requests(&document, collection, &mut |_, _, _, _| {
+        pending += 1;
+        Ok(())
+    })?;
+    Ok(postman.then_some(pending))
+}
+
+fn review_requests(
+    document: &Value,
+    collection: &mut Collection,
+    review: &mut impl FnMut(&mut Request, &str, String, Value) -> Result<(), String>,
+) -> Result<bool, String> {
     if !document["info"]["schema"]
         .as_str()
         .is_some_and(|s| s.contains("postman.com"))
@@ -193,24 +232,20 @@ pub(crate) fn check_postman(
         return Ok(false);
     }
     let mut parent = Inherited::default();
-    parent.auth("项目", &document);
+    parent.auth("项目", document);
     parent.scripts(
         "项目",
-        &document,
+        document,
         &mut collection.pre_request_script,
         &mut collection.post_response_script,
     );
-    if let Err(error) = walk(
-        app,
-        &document,
+    walk(
+        document,
         &mut collection.items,
         &parent,
         &collection.name,
-        skipped,
-    ) {
-        rollback(app, collection);
-        return Err(error);
-    }
+        review,
+    )?;
     Ok(true)
 }
 
@@ -230,12 +265,11 @@ fn unique_tree_ids(items: &mut [CollectionItem], seen: &mut std::collections::Ha
 }
 
 fn walk(
-    app: &AppState,
     source: &Value,
     items: &mut [CollectionItem],
     parent: &Inherited,
     path: &str,
-    skipped: &mut Vec<String>,
+    review: &mut impl FnMut(&mut Request, &str, String, Value) -> Result<(), String>,
 ) -> Result<(), String> {
     let rows = source["item"]
         .as_array()
@@ -255,7 +289,7 @@ fn walk(
                     &mut folder.pre_request_script,
                     &mut folder.post_response_script,
                 );
-                walk(app, row, &mut folder.items, &context, &path, skipped)?;
+                walk(row, &mut folder.items, &context, &path, review)?;
             }
             CollectionItem::Request(request) => {
                 let original = &row["request"];
@@ -297,13 +331,7 @@ fn walk(
                 if reasons.is_empty() {
                     continue;
                 }
-                let reason = reasons.join("；");
-                let original = serde_json::to_string_pretty(&source).map_err(|e| e.to_string())?;
-                hold(app, request, reason.clone(), &original)?;
-                skipped.push(format!(
-                    "待核对「{path} / {}」{reason}。核对前无法发送。",
-                    request.name
-                ));
+                review(request, path, reasons.join("；"), source)?;
             }
         }
     }

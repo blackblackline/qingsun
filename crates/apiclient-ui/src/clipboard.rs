@@ -1,9 +1,7 @@
 //! Clipboard writes for the overlay actions (copy snippet / copy export JSON).
 //!
-//! This is a library module because the panels that call it live in the
-//! library, while `chrome.rs` is a binary module for window decoration. The
-//! Win32 calls stay in this file, which is the library's only `unsafe` block;
-//! `apiclient-core` keeps `#![forbid(unsafe_code)]`.
+//! Keep Win32 clipboard calls in this module. Platform-specific UI operations
+//! stay outside `apiclient-core`, which uses `#![forbid(unsafe_code)]`.
 
 /// Copies `text` to the Windows clipboard (`CF_UNICODETEXT`).
 ///

@@ -41,10 +41,12 @@ CRCCheck force
 
 Name "${PRODUCT}"
 OutFile "${SETUP_FILE}"
+; A trailing slash tells the native Browse dialog to use the exact folder
+; selected, without adding the last component of the suggested path.
 !ifdef TEST_BUILD
-  InstallDir "$EXEDIR\QA ${TEST_BUILD}\自定义目录 青隼"
+  InstallDir "$EXEDIR\QA ${TEST_BUILD}\自定义目录 青隼\"
 !else
-  InstallDir "$LOCALAPPDATA\Programs\Qingsun"
+  InstallDir "$LOCALAPPDATA\Programs\Qingsun\"
 !endif
 ; NSIS honours an explicit /D= over this value. Do not redirect an explicit
 ; destination to the old install in .onInit, especially during a silent run.
@@ -74,11 +76,18 @@ Var DesktopLink
 Var UninstallLink
 Var RegStatus
 Var RegDisposition
+Var WorkspaceGuard
+Var AppGuard
+Var PreviousGuard
+Var UpgradeBusy
+Var AppRollback
+Var UninstallRollback
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
-!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择当前账户可写的专用空文件夹。接口、脚本、参数和加密密钥都保存在其下的 workspace 文件夹。新安装从空白开始，不读取预览版数据。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "首次安装请选择当前账户可写的本地空文件夹，也可输入新路径。程序安装在所选目录，接口、脚本、参数和加密密钥保存在其中的 workspace 文件夹。升级请选择原目录。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装目录（直接输入路径或点击「浏览」）"
 !define MUI_PAGE_HEADER_TEXT "选择青隼的安装位置"
 !define MUI_PAGE_HEADER_SUBTEXT "仅为当前 Windows 账户安装"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateDirectory
@@ -191,9 +200,134 @@ FunctionEnd
 !insertmacro DefinePlainPath ""
 !insertmacro DefinePlainPath "un."
 
+; $0 = failed path, $3 = Win32 status, $Reason = operation. Only inspect
+; the current process token on access denied. Never change permissions.
+Function DirectoryError
+  StrCpy $Reason "$Reason（Windows 错误 $3）$\r$\n$0"
+  StrCmp $3 5 0 choose
+  System::Call 'kernel32::GetCurrentProcess() p.r0'
+  System::Call 'advapi32::OpenProcessToken(p r0, i 8, *p .r1) i.r2'
+  StrCmp $2 0 choose
+  ; TokenIntegrityLevel returns a mandatory label SID with one RID.
+  StrCpy $6 8192
+  System::Alloc 256
+  Pop $2
+  StrCmp $2 0 close
+  System::Call 'advapi32::GetTokenInformation(p r1, i 25, p r2, i 256, *i .r3) i.r4'
+  StrCmp $4 0 release
+  System::Call '*$2(p .r4)'
+  System::Call 'advapi32::GetSidSubAuthority(p r4, i 0) p.r5'
+  StrCmp $5 0 release
+  System::Call '*$5(i .r6)'
+  release:
+    System::Free $2
+  close:
+    System::Call 'kernel32::CloseHandle(p r1)'
+    ${If} $6 < 8192
+      StrCpy $Reason "$Reason$\r$\n$\r$\n安装程序处于 Windows 低完整性环境，写入受限。请从青隼官方发布页重新下载到系统的「下载」文件夹，再运行安装程序。"
+      Return
+    ${EndIf}
+  choose:
+    StrCpy $Reason "$Reason$\r$\n$\r$\n请检查路径和权限，或选择当前账户可写的其他文件夹。"
+FunctionEnd
+
+; Probe the selected directory and, on upgrades, the existing workspace.
+; GetTempFileNameW creates a unique file in $0. Delete only that file.
+Function CheckWritableFolder
+  System::Call 'kernel32::GetTempFileNameW(w r0, w "qsu", i 0, w .r1) i.r2 ?e'
+  Pop $3
+  ${If} $2 == 0
+    StrCpy $Reason "无法在此目录写入文件"
+    Call DirectoryError
+    Return
+  ${EndIf}
+  System::Call 'kernel32::DeleteFileW(w r1) i.r2 ?e'
+  Pop $3
+  ${If} $2 == 0
+    StrCpy $0 $1
+    StrCpy $Reason "无法删除写入测试文件"
+    Call DirectoryError
+    Return
+  ${EndIf}
+  StrCpy $Reason ""
+FunctionEnd
+
+; $0 = verified installation's lock or program path. Return an open handle
+; in $1, or "" if absent. Never create, truncate or follow a reparse point.
+; WorkspaceLock opens apiclient.lock for read/write with FILE_SHARE_READ.
+; Write access also detects mapped images that Windows can rename.
+Function GuardUpgradeFile
+  StrCpy $Reason ""
+  StrCpy $1 ""
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r2 ?e'
+  Pop $3
+  ${If} $2 == -1
+    StrCmp $3 2 absent
+    StrCmp $3 3 absent
+    Goto denied
+  ${EndIf}
+  IntOp $2 $2 & 0x410
+  ${If} $2 != 0
+    StrCpy $Reason "安装文件或工作区锁不是普通文件，未执行覆盖。$\r$\n$0"
+    Return
+  ${EndIf}
+  ; GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+  System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 1, p 0, i 3, i 0x200000, p 0) p.r1 ?e'
+  Pop $3
+  IntCmp $1 -1 denied
+  absent:
+    Return
+  denied:
+    ${If} $3 == 32
+    ${OrIf} $3 == 33
+    ${OrIf} $3 == 1224
+      StrCpy $UpgradeBusy 1
+      StrCpy $Reason "此目录中的青隼仍在运行或程序文件正被占用。$\r$\n$INSTDIR$\r$\n$\r$\n请先保存工作并退出青隼。"
+    ${Else}
+      StrCpy $Reason "无法检查安装文件是否可以替换"
+      Call DirectoryError
+    ${EndIf}
+FunctionEnd
+
+Function ReleaseAppGuard
+  ${If} $AppGuard != ""
+    System::Call 'kernel32::CloseHandle(p $AppGuard)'
+    StrCpy $AppGuard ""
+  ${EndIf}
+FunctionEnd
+
+Function ReleaseUpgradeGuards
+  Call ReleaseAppGuard
+  ${If} $PreviousGuard != ""
+    System::Call 'kernel32::CloseHandle(p $PreviousGuard)'
+    StrCpy $PreviousGuard ""
+  ${EndIf}
+  ${If} $WorkspaceGuard != ""
+    System::Call 'kernel32::CloseHandle(p $WorkspaceGuard)'
+    StrCpy $WorkspaceGuard ""
+  ${EndIf}
+FunctionEnd
+
+; The legacy .previous exception requires an intact installation, including
+; both ownership markers. Reject empty, missing, linked or inaccessible files.
+!macro RequireUpgradeFile RELATIVE
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${RELATIVE}") i.r2'
+  IntOp $2 $2 & 0x410
+  StrCmp $2 0 +2
+  Return
+  ; FILE_READ_ATTRIBUTES with full sharing is compatible with our app guard.
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RELATIVE}", i 0x80, i 7, p 0, i 3, i 0x200000, p 0) p.r1'
+  IntCmp $1 -1 done
+  System::Call 'kernel32::GetFileSizeEx(p r1, *l .r2) i.r3'
+  System::Call 'kernel32::CloseHandle(p r1)'
+  StrCmp $3 0 done
+  StrCmp $2 0 done
+!macroend
+
 ; A fresh install accepts an empty directory. An upgrade may replace only
 ; this user's registered binaries. A retained workspace requires opt-in.
 Function CheckDirectory
+  StrCpy $UpgradeBusy 0
   StrCpy $Reason "请选择专用的本地文件夹，不能直接安装到磁盘根目录。"
   StrCmp $INSTDIR "" done
   System::Call 'kernel32::GetFullPathNameW(w "$INSTDIR", i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r0'
@@ -206,6 +340,10 @@ Function CheckDirectory
   StrCmp "$0\" $INSTDIR done
   StrCpy $1 $INSTDIR 2
   StrCmp $1 "\\" done
+  ; Use one canonical spelling in the marker, registry and uninstaller.
+  StrCpy $1 $INSTDIR 1 -1
+  StrCmp $1 "\" 0 +2
+  StrCpy $INSTDIR $INSTDIR -1
   StrLen $1 $INSTDIR
   ${If} $1 > 175
     StrCpy $Reason "目录太长，请选择层级更少的文件夹，为接口和场景文件留出路径空间。"
@@ -225,8 +363,14 @@ Function CheckDirectory
   StrCpy $Reason "安装路径含有链接、非文件夹项或无法访问的目录，请使用普通文件夹。"
   StrCpy $0 "$INSTDIR\workspace"
   Call CheckPlainPath
-  StrCmp $HasLink 0 +2
-  Return
+  ${If} $HasLink != 0
+    ${If} $1 == -1
+      StrCpy $Reason "无法检查此目录"
+      StrCpy $3 $2
+      Call DirectoryError
+    ${EndIf}
+    Return
+  ${EndIf}
   !insertmacro ReadInstallation
   ${If} $Existing != ""
   ${AndIf} $Existing != $INSTDIR
@@ -258,11 +402,44 @@ Function CheckDirectory
     StrCmp $1 "${APP_ID}" +2
     Return
   ${EndIf}
-  StrCpy $Reason "发现未处理的安装文件。请检查文件夹中的 .new 或 .previous 文件。"
-  IfFileExists "$INSTDIR\apiclient.new" done
-  IfFileExists "$INSTDIR\uninstall.new" done
-  IfFileExists "$INSTDIR\apiclient.previous" done
+  ; Guard this directory only, before any write probes. A running old
+  ; image can already be named apiclient.previous.
+  ${If} ${FileExists} "$INSTDIR\${OWNER_FILE}"
+    StrCpy $0 "$INSTDIR\workspace\apiclient.lock"
+    Call GuardUpgradeFile
+    StrCmp $Reason "" +2
+    Return
+    StrCpy $WorkspaceGuard $1
+  ${EndIf}
+  ${If} $Existing != ""
+    StrCpy $0 "$INSTDIR\${EXE}"
+    Call GuardUpgradeFile
+    StrCmp $Reason "" +2
+    Return
+    StrCpy $AppGuard $1
+    ; Older installers could rename a running image. Leave that file
+    ; untouched and prevent it from being launched during the upgrade.
+    StrCpy $0 "$INSTDIR\apiclient.previous"
+    Call GuardUpgradeFile
+    StrCmp $Reason "" +2
+    Return
+    StrCpy $PreviousGuard $1
+    ${If} $PreviousGuard != ""
+      StrCpy $Reason "发现旧版 apiclient.previous，但原安装文件或归属记录不完整。未覆盖任何文件。"
+      StrCmp $AppGuard "" done
+      !insertmacro RequireUpgradeFile ".qingsun-install"
+      !insertmacro RequireUpgradeFile "${OWNER_FILE}"
+      !insertmacro RequireUpgradeFile "${EXE}"
+      !insertmacro RequireUpgradeFile "${UNINST}"
+    ${EndIf}
+  ${EndIf}
+  StrCpy $Reason "发现未处理的安装文件。请检查文件夹中的 .new、.rollback 或 .previous 文件。"
+  IfFileExists "$INSTDIR\*.new" done
+  IfFileExists "$INSTDIR\*.rollback" done
   IfFileExists "$INSTDIR\uninstall.previous" done
+  ${If} $PreviousGuard == ""
+    IfFileExists "$INSTDIR\apiclient.previous" done
+  ${EndIf}
   ${If} $Existing == ""
     FindFirst $0 $1 "$INSTDIR\*"
     loop:
@@ -279,28 +456,35 @@ Function CheckDirectory
     endloop:
     FindClose $0
   ${EndIf}
-  StrCpy $Reason "目录不可写，请选择当前账户可写的文件夹，例如 D:\应用\青隼。"
-  ClearErrors
-  CreateDirectory "$INSTDIR"
-  IfErrors done
-  GetTempFileName $0 "$INSTDIR"
-  IfErrors done
-  Delete "$0"
-  IfErrors done
-  ${If} ${FileExists} "$INSTDIR\${OWNER_FILE}"
-    GetTempFileName $0 "$INSTDIR\workspace"
-    IfErrors done
-    Delete "$0"
-    IfErrors done
+  ; Create missing parents and keep the actual error instead of a generic
+  ; NSIS error flag. ERROR_ALREADY_EXISTS is normal for a selected folder.
+  System::Call 'shell32::SHCreateDirectoryExW(p 0, w "$INSTDIR", p 0) i.r3'
+  ${If} $3 != 0
+  ${AndIf} $3 != 183
+    StrCpy $Reason "无法创建安装目录"
+    StrCpy $0 $INSTDIR
+    Call DirectoryError
+    Return
   ${EndIf}
-  StrCpy $Reason ""
+  StrCpy $0 $INSTDIR
+  Call CheckWritableFolder
+  StrCmp $Reason "" +2
+  Return
+  ${If} ${FileExists} "$INSTDIR\${OWNER_FILE}"
+    StrCpy $0 "$INSTDIR\workspace"
+    Call CheckWritableFolder
+  ${EndIf}
   done:
 FunctionEnd
 
 Function ValidateDirectory
   StrCpy $Accepted ""
   Call CheckDirectory
+  Call ReleaseUpgradeGuards
   ${If} $Reason != ""
+    ${If} $UpgradeBusy == 1
+      StrCpy $Reason "$Reason 再点击「安装」重试。"
+    ${EndIf}
     MessageBox MB_ICONEXCLAMATION "$Reason"
     Abort
   ${EndIf}
@@ -403,13 +587,20 @@ Function RegisterInstallation
 FunctionEnd
 
 Section "青隼"
+  check_directory:
   Call CheckDirectory
   ${If} $Reason != ""
+    Call ReleaseUpgradeGuards
     !ifdef TEST_BUILD
       FileOpen $0 "$EXEDIR\diag-${TEST_BUILD}.log" w
       FileWriteUTF16LE /BOM $0 "$INSTDIR | $Reason"
       FileClose $0
     !endif
+    ${If} $UpgradeBusy == 1
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$Reason 然后点击「重试」。" /SD IDCANCEL IDRETRY check_directory
+      SetErrorLevel 5
+      Abort
+    ${EndIf}
     MessageBox MB_ICONSTOP "$Reason" /SD IDOK
     SetErrorLevel 2
     Abort
@@ -420,13 +611,15 @@ Section "青隼"
     !ifdef TEST_BUILD
       IfFileExists "$INSTDIR\workspace\qa-reuse-${TEST_BUILD}" accepted
     !endif
+    Call ReleaseUpgradeGuards
     SetErrorLevel 8
     Abort
     !ifdef TEST_BUILD
       accepted:
     !endif
   ${EndIf}
-  ; Refuse to replace a running executable. Extract first, then rename.
+  ; Hold both guards while staging. Keep the workspace guard across
+  ; the final rename and rollback, closing it before the finish page.
   ClearErrors
   StrCpy $Reason "切换到安装目录"
   SetOutPath "$INSTDIR"
@@ -466,16 +659,21 @@ Section "青隼"
     SetFileAttributes "$INSTDIR\.qingsun-install" HIDDEN
   ${EndIf}
   StrCpy $Reason "替换程序"
+  StrCpy $AppRollback ""
+  StrCpy $UninstallRollback ""
+  Call ReleaseAppGuard
   ClearErrors
   ${If} ${FileExists} "$INSTDIR\${EXE}"
-    Rename "$INSTDIR\${EXE}" "$INSTDIR\apiclient.previous"
+    Rename "$INSTDIR\${EXE}" "$INSTDIR\apiclient.rollback"
     IfErrors failed
+    StrCpy $AppRollback "$INSTDIR\apiclient.rollback"
   ${EndIf}
   Rename "$INSTDIR\apiclient.new" "$INSTDIR\${EXE}"
   IfErrors restore
   ${If} ${FileExists} "$INSTDIR\${UNINST}"
     Rename "$INSTDIR\${UNINST}" "$INSTDIR\uninstall.previous"
     IfErrors undo
+    StrCpy $UninstallRollback "$INSTDIR\uninstall.previous"
   ${EndIf}
   Rename "$INSTDIR\uninstall.new" "$INSTDIR\${UNINST}"
   IfErrors undo
@@ -495,16 +693,26 @@ Section "青隼"
       StrCpy $Desc "Windows 卸载项登记未完成（$RegStatus）。请从开始菜单选择「卸载${PRODUCT}」，或运行安装目录中的「${UNINST}」。"
     ${EndIf}
   ${EndIf}
-  Delete "$INSTDIR\apiclient.previous"
-  Delete "$INSTDIR\uninstall.previous"
+  ; Only touch backup paths after this transaction successfully moved them.
+  ${If} $AppRollback != ""
+    Delete "$AppRollback"
+  ${EndIf}
+  ${If} $UninstallRollback != ""
+    Delete "$UninstallRollback"
+  ${EndIf}
   !insertmacro CreateOwnedLink "$StartLink" "shortcut" "${EXE}"
   Goto done
   undo:
-    Rename "$INSTDIR\uninstall.previous" "$INSTDIR\${UNINST}"
+    ${If} $UninstallRollback != ""
+      Rename "$UninstallRollback" "$INSTDIR\${UNINST}"
+    ${EndIf}
     Delete "$INSTDIR\${EXE}"
   restore:
-    Rename "$INSTDIR\apiclient.previous" "$INSTDIR\${EXE}"
+    ${If} $AppRollback != ""
+      Rename "$AppRollback" "$INSTDIR\${EXE}"
+    ${EndIf}
   failed:
+    Call ReleaseUpgradeGuards
     !ifdef TEST_BUILD
       FileOpen $0 "$EXEDIR\diag-${TEST_BUILD}.log" w
       FileWriteUTF16LE /BOM $0 "$INSTDIR | failed: $Reason | $InstallationId"
@@ -515,10 +723,11 @@ Section "青隼"
     ${EndIf}
     Delete "$INSTDIR\apiclient.new"
     Delete "$INSTDIR\uninstall.new"
-    MessageBox MB_ICONSTOP "安装未完成。请关闭正在运行的青隼，并检查目录权限和可用空间。$\r$\n$Reason" /SD IDOK
+    MessageBox MB_ICONSTOP "安装未完成。请关闭正在运行的青隼，并检查目录权限和可用空间。$\r$\n$INSTDIR$\r$\n$Reason" /SD IDOK
     SetErrorLevel 3
     Abort
   done:
+    Call ReleaseUpgradeGuards
 SectionEnd
 
 Function un.VerifyInstallation

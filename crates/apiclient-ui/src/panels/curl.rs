@@ -131,6 +131,68 @@ fn tokenize(input: &str) -> Result<Vec<String>, CurlError> {
     Ok(tokens)
 }
 
+/// Only report the option name. Values can be attached to short flags or
+/// follow an equals sign on long flags. The full command goes to protected
+/// review storage, never the unsupported-options report.
+fn unsupported_name(flag: &str) -> &str {
+    if !flag.starts_with("--") {
+        return flag.get(..2).unwrap_or("-");
+    }
+    let name = flag.split_once('=').map_or(flag, |(name, _)| name);
+    if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        name
+    } else {
+        "--"
+    }
+}
+
+/// Skip the argument even when it resembles a URL or another flag. Otherwise
+/// a proxy password, key path or header could become the saved request URL.
+fn unsupported_takes_value(name: &str) -> bool {
+    matches!(
+        name,
+        "-U" | "--proxy-user"
+            | "-x"
+            | "--proxy"
+            | "--preproxy"
+            | "--noproxy"
+            | "--proxy-header"
+            | "--oauth2-bearer"
+            | "--aws-sigv4"
+            | "--pass"
+            | "--proxy-pass"
+            | "--proxy-cert"
+            | "--proxy-key"
+            | "-E"
+            | "--cert"
+            | "--key"
+            | "--cacert"
+            | "--proxy-cacert"
+            | "--netrc-file"
+            | "-K"
+            | "--config"
+            | "-A"
+            | "--user-agent"
+            | "-e"
+            | "--referer"
+            | "-c"
+            | "--cookie-jar"
+            | "--trace"
+            | "--trace-ascii"
+            | "-D"
+            | "--dump-header"
+            | "-o"
+            | "--output"
+            | "-T"
+            | "--upload-file"
+            | "--form-string"
+            | "--data-urlencode"
+            | "--data-ascii"
+            | "--json"
+            | "--url-query"
+    )
+}
+
 /// Reads a `curl` command into a request.
 pub fn parse_curl(input: &str) -> Result<ParsedCurl, CurlError> {
     let tokens = tokenize(input.trim())?;
@@ -143,10 +205,12 @@ pub fn parse_curl(input: &str) -> Result<ParsedCurl, CurlError> {
     let mut cookies: Vec<String> = Vec::new();
     let mut url: Option<String> = None;
     let mut unsupported = Vec::new();
+    let mut ambiguous_argument = false;
 
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index].clone();
+        let after_unknown_option = std::mem::take(&mut ambiguous_argument);
         // A value that follows a flag.
         let mut take_value = |flag: &str| -> Result<String, CurlError> {
             index += 1;
@@ -207,9 +271,22 @@ pub fn parse_curl(input: &str) -> Result<ParsedCurl, CurlError> {
             "--compressed" => {}
             "-s" | "--silent" | "-S" | "--show-error" | "-L" | "--location" | "-k"
             | "--insecure" | "-v" | "--verbose" | "-i" | "--include" => {}
-            flag if flag.starts_with('-') => unsupported.push(flag.to_string()),
+            flag if flag.starts_with('-') => {
+                let name = unsupported_name(flag);
+                unsupported.push(name.to_owned());
+                if unsupported_takes_value(name) {
+                    if name == flag {
+                        take_value(name)?;
+                    }
+                } else {
+                    // Unknown arity: do not guess that a bare value is a URL.
+                    ambiguous_argument = !flag.contains('=') && name != "--url";
+                }
+            }
             other => {
-                if url.is_none() {
+                if url.is_none()
+                    && (!after_unknown_option || other.starts_with("{{") || other.contains("://"))
+                {
                     url = Some(other.to_string());
                 }
             }
@@ -411,11 +488,61 @@ mod tests {
     #[test]
     fn an_unknown_flag_is_reported_not_ignored() {
         let parsed = parse_curl("curl --trace-ascii out.txt https://api.test/x").expect("parse");
+        assert_eq!(parsed.request.url, "https://api.test/x");
         assert!(
             parsed.unsupported.iter().any(|flag| flag.contains("trace")),
             "a dropped flag must be named: {:?}",
             parsed.unsupported
         );
+    }
+
+    #[test]
+    fn unsupported_credentials_stay_out_of_the_request_and_report() {
+        for (argument, flag) in [
+            ("--proxy-user 'demo:private-marker'", "--proxy-user"),
+            ("--proxy-user=demo:private-marker", "--proxy-user"),
+            ("-U demo:private-marker", "-U"),
+            ("-Udemo:private-marker", "-U"),
+            ("-U=demo:private-marker", "-U"),
+            (
+                "--proxy https://demo:private-marker@proxy.invalid",
+                "--proxy",
+            ),
+            (
+                "--proxy-header 'Proxy-Authorization: private-marker'",
+                "--proxy-header",
+            ),
+            ("--oauth2-bearer private-marker", "--oauth2-bearer"),
+            ("--pass '-Xprivate-marker'", "--pass"),
+            ("--unknown=private-marker", "--unknown"),
+            ("--unknown private-marker", "--unknown"),
+        ] {
+            let command = format!("curl {argument} -X PUT https://api.test/x");
+            let parsed = parse_curl(&command).unwrap();
+            assert_eq!(parsed.request.url, "https://api.test/x");
+            assert_eq!(parsed.request.method, "PUT");
+            assert_eq!(parsed.unsupported, [flag]);
+            assert!(
+                !serde_json::to_string(&parsed.request)
+                    .unwrap()
+                    .contains("private-marker")
+            );
+        }
+    }
+
+    #[test]
+    fn an_option_value_alone_cannot_become_the_destination() {
+        assert_eq!(
+            parse_curl("curl -U demo:private-marker"),
+            Err(CurlError::NoUrl)
+        );
+        assert_eq!(
+            parse_curl("curl https://api.test/x --proxy-user"),
+            Err(CurlError::MissingValue("--proxy-user".into()))
+        );
+        let parsed = parse_curl("curl --http2 https://api.test/x -Udemo:private-marker").unwrap();
+        assert_eq!(parsed.request.url, "https://api.test/x");
+        assert_eq!(parsed.unsupported, ["--http2", "-U"]);
     }
 
     #[test]

@@ -64,20 +64,14 @@ slint = { version = "1.19", default-features = false, features = [
     "std",
     "backend-winit",
     "renderer-software",
-    # Exposes the native HWND so the title bar can be themed. This is an API
-    # surface only; it pulls in no renderer and does not create a GPU context.
-    "raw-window-handle-06",
 ] }
 
-# Only for `DwmSetWindowAttribute`, which turns the native title bar dark. The
-# system theme is light on this machine, so the OS paints a cream title bar above
-# an almost-black app. Already present transitively via Slint, so this adds no
-# new binary weight.
+# Windows startup dialogs and clipboard access. The frameless title bar
+# is drawn by Slint using the same theme as the rest of the workbench.
 [workspace.dependencies.windows-sys]
 version = "0.61"
 features = [
     "Win32_Foundation",
-    "Win32_Graphics_Dwm",
     # Clipboard export (cURL/snippets, Postman JSON): CF_UNICODETEXT via the
     # data-exchange + memory + OLE APIs.
     "Win32_System_DataExchange",

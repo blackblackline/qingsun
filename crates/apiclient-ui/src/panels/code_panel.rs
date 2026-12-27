@@ -6,7 +6,7 @@
 //! editor's *model* request (not the last response), hands it to
 //! `snippet::generate`, and writes the result back into the overlay.
 //!
-//! Copying uses `chrome::copy_to_clipboard`, the crate's one Win32 clipboard
+//! Copying uses `clipboard::copy_to_clipboard`, the crate's one Win32 clipboard
 //! call. A failure is reported through `code_copied=false` so the button never
 //! claims success when another process is holding the clipboard.
 

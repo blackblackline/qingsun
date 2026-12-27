@@ -834,43 +834,36 @@ impl AppState {
     }
 
     /// `name`, or `name (导入)` when that name is taken.
-    fn unique_collection_name(&self, name: String) -> String {
-        if !self
-            .collections
-            .iter()
-            .any(|collection| collection.name == name)
-        {
-            return name;
-        }
-        let mut candidate = format!("{name} (导入)");
-        let mut suffix = 2;
-        while self
-            .collections
-            .iter()
-            .any(|collection| collection.name == candidate)
-        {
-            candidate = format!("{name} (导入 {suffix})");
-            suffix += 1;
-        }
-        candidate
+    pub(crate) fn unique_collection_name(&self, name: String) -> String {
+        self.available_import_name(&name, false, &Default::default())
     }
 
-    /// The environment equivalent of [`AppState::unique_collection_name`].
     fn unique_environment_name(&self, name: String) -> String {
-        if !self
-            .environments
-            .iter()
-            .any(|environment| environment.name == name)
-        {
-            return name;
+        self.available_import_name(&name, true, &Default::default())
+    }
+
+    /// Preview reserves names in selection order. Commit sees the same names
+    /// in the live collections/environments as each document is added.
+    pub(crate) fn available_import_name(
+        &self,
+        name: &str,
+        environment: bool,
+        reserved: &std::collections::HashSet<String>,
+    ) -> String {
+        let taken = |value: &str| {
+            reserved.contains(value)
+                || if environment {
+                    self.environments.iter().any(|row| row.name == value)
+                } else {
+                    self.collections.iter().any(|row| row.name == value)
+                }
+        };
+        if !taken(name) {
+            return name.to_owned();
         }
         let mut candidate = format!("{name} (导入)");
         let mut suffix = 2;
-        while self
-            .environments
-            .iter()
-            .any(|environment| environment.name == candidate)
-        {
+        while taken(&candidate) {
             candidate = format!("{name} (导入 {suffix})");
             suffix += 1;
         }

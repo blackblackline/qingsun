@@ -35,6 +35,7 @@
 //! apiclient-shot --out focus.png --state order --layout focus --fields-view --theme 0
 //! apiclient-shot --out settings.png --state order --overlay settings
 //! apiclient-shot --out folder.png --state order --overlay folder-menu
+//! apiclient-shot --out import-preview.png --state order --overlay import-preview
 //! ```
 //! `--state order|success|waiting|204|network-error|assertion-failed|first-run` selects
 //! a synthetic workspace and send outcome. `--demo` alone selects success;
@@ -44,6 +45,8 @@
 //! `--fields-view` to inspect its values or `--response-tab 2` to see assertions.
 //! `--overlay drawer|new|env-menu|settings|network|snippets|scenes|save|run-scenes|diff|history|import|export|code|env|run`
 //! opens one navigation surface or panel (`env` opens the variable editor).
+//! `--overlay import` opens the empty file picker area. `import-preview` shows
+//! three selected files, `import-paste` a cURL command and `import-report` the result.
 //! `settings` opens appearance. The old `theme` and `more` names are aliases for it.
 //! Use `--overlay project-menu|folder-menu|create|delete` to inspect project
 //! actions, folder actions, folder creation or the deletion confirmation.
@@ -121,6 +124,8 @@ enum Overlay {
     SettingsNetwork,
     History,
     Import,
+    ImportPreview,
+    ImportPaste,
     Export,
     Code,
     Env,
@@ -160,6 +165,8 @@ impl std::str::FromStr for Overlay {
             "diff" => Ok(Self::Diff),
             "history" => Ok(Self::History),
             "import" => Ok(Self::Import),
+            "import-preview" => Ok(Self::ImportPreview),
+            "import-paste" => Ok(Self::ImportPaste),
             "export" => Ok(Self::Export),
             "code" => Ok(Self::Code),
             "env" => Ok(Self::Env),
@@ -169,7 +176,7 @@ impl std::str::FromStr for Overlay {
             "method-menu" => Ok(Self::MethodMenu),
             "template-menu" => Ok(Self::TemplateMenu),
             _ => Err(format!(
-                "unknown --overlay `{name}`; use drawer, new, project-menu, folder-menu, create, delete, env-menu, method-menu, template-menu, settings, network, snippets, scenes, save, run-scenes, diff, history, import, import-report, bulk, export, code, env or run"
+                "unknown --overlay `{name}`; use drawer, new, project-menu, folder-menu, create, delete, env-menu, method-menu, template-menu, settings, network, snippets, scenes, save, run-scenes, diff, history, import, import-preview, import-paste, import-report, bulk, export, code, env or run"
             )),
         }
     }
@@ -1133,8 +1140,43 @@ fn apply_overlay(window: &MainWindow, scene: &Scene) {
         Some(Overlay::History) => {
             window.set_history_open(true);
         }
-        Some(Overlay::Import) => {
-            window.set_import_paste_open(true);
+        Some(mode @ (Overlay::Import | Overlay::ImportPreview | Overlay::ImportPaste)) => {
+            use apiclient_ui::ui::ImportRow;
+
+            let rows = if matches!(mode, Overlay::ImportPreview) {
+                vec![
+                    ImportRow {
+                        title: "项目  ·  订单服务".into(),
+                        details: "3 个文件夹 · 12 个请求 · 2 个项目变量  ·  订单服务.postman_collection.json".into(),
+                        warning: "1 个请求待核对，确认前无法发送。".into(),
+                        valid: true,
+                    },
+                    ImportRow {
+                        title: "环境  ·  开发环境".into(),
+                        details: "5 个环境变量 · 其中 1 个密钥  ·  开发环境.postman_environment.json".into(),
+                        warning: SharedString::default(),
+                        valid: true,
+                    },
+                    ImportRow {
+                        title: "订单响应示例.json".into(),
+                        details: SharedString::default(),
+                        warning: "无法识别导入内容，请检查集合、环境或 cURL 格式".into(),
+                        valid: false,
+                    },
+                ]
+            } else {
+                Vec::new()
+            };
+            let paste = matches!(mode, Overlay::ImportPaste);
+            window.set_import_via_text(paste);
+            window.set_import_text(if paste {
+                "curl 'https://api.example.com/v1/orders?page=1&size=20' \\\n  -H 'Accept: application/json'".into()
+            } else {
+                SharedString::default()
+            });
+            window.set_import_ready(rows.iter().filter(|row| row.valid).count() as i32);
+            window.set_import_rows(ModelRc::new(VecModel::from(rows)));
+            window.set_import_dialog_open(true);
         }
         Some(Overlay::Export) => {
             window.set_export_open(true);

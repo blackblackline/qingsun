@@ -19,6 +19,43 @@ if (!$Sign -and ($PSBoundParameters.ContainsKey('CertificateThumbprint') -or
                  $PSBoundParameters.ContainsKey('SignTool'))) {
     throw "Signing parameters require -Sign"
 }
+
+function Resolve-QingsunAppBinary([string]$Path, [switch]$AllowFixture) {
+    $file = (Resolve-Path -LiteralPath $Path).ProviderPath
+    # The early installer smoke test uses a text payload. Real EXEs in
+    # test packages must pass the same gate as the distributable build.
+    if ($AllowFixture -and [IO.Path]::GetExtension($file) -eq '.bin') { return $file }
+
+    $invalid = 'Expected -AppExe to be a Windows x64 PE executable'
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($file))
+    try {
+        $stream = $reader.BaseStream
+        if ($stream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { throw $invalid }
+        $stream.Position = 0x3C
+        $pe = [long]$reader.ReadUInt32()
+        $optional = $pe + 24 # PE signature and COFF file header
+        if ($pe -lt 64 -or $optional -gt $stream.Length) { throw $invalid }
+        $stream.Position = $pe
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw $invalid }
+        $stream.Position = $pe + 20
+        $size = $reader.ReadUInt16()
+        $flags = $reader.ReadUInt16()
+        # An executable PE32+ image, excluding DLLs, with a complete Subsystem field.
+        if (($flags -band 0x2002) -ne 2 -or $size -lt 70 -or $optional + $size -gt $stream.Length -or
+            $reader.ReadUInt16() -ne 0x20B) { throw $invalid }
+        $stream.Position = $optional + 68
+        $subsystem = $reader.ReadUInt16()
+        if ($subsystem -ne 2) {
+            throw "Expected Windows GUI subsystem 2 for -AppExe, found subsystem $subsystem. Rebuild apiclient.exe with cargo build --release."
+        }
+    } finally {
+        $reader.Dispose()
+    }
+    return $file
+}
+
+# Reject a stale input before looking up credentials or preparing the output.
+if ($AppExe) { $AppExe = Resolve-QingsunAppBinary $AppExe -AllowFixture:$TestPackage }
 if ($Sign) {
     $signScript = Join-Path $PSScriptRoot 'sign.ps1'
     . $signScript
@@ -35,10 +72,9 @@ if (!$AppExe) {
         cargo build --locked --release --package apiclient-ui --bin apiclient -j 1
         if ($LASTEXITCODE) { throw "Cargo build failed" }
         $target = (cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json).target_directory
-        $AppExe = Join-Path $target "release/apiclient.exe"
+        $AppExe = Resolve-QingsunAppBinary (Join-Path $target "release/apiclient.exe")
     } finally { Pop-Location }
 }
-$AppExe = (Resolve-Path -LiteralPath $AppExe).Path
 if (!(Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $version = (Select-String -LiteralPath (Join-Path $project 'Cargo.toml') -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$' | Select-Object -First 1).Matches.Groups[1].Value

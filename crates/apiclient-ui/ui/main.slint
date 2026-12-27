@@ -1089,6 +1089,13 @@ component FieldTable inherits Rectangle {
     }
 }
 
+export struct ImportRow {
+    title: string,
+    details: string,
+    warning: string,
+    valid: bool,
+}
+
 export component MainWindow inherits Window {
     // Taskbar / Alt+Tab title. The native title bar is suppressed below
     // (`no-frame: true`), so the toolbar's own brand mark is the visible name.
@@ -1343,10 +1350,16 @@ export component MainWindow inherits Window {
     in-out property <[ResponseExampleItem]> response-examples: [];
 
     // ---- import ----
-    // The paste box, the report panel, and the drop highlight.
+    // File and paste previews, the report panel and the drop highlight.
     in-out property <bool> import-open: false;
-    in-out property <bool> import-paste-open: false;
+    in-out property <bool> import-dialog-open: false;
     in-out property <string> import-text: "";
+    in-out property <bool> import-via-text;
+    in-out property <bool> import-hover;
+    in-out property <bool> import-busy;
+    in-out property <int> import-ready;
+    in-out property <string> import-error;
+    in-out property <[ImportRow]> import-rows: [];
     in-out property <string> import-summary: "";
     in-out property <[string]> import-skipped: [];
 
@@ -1448,7 +1461,7 @@ export component MainWindow inherits Window {
     in-out property <bool> method-menu-open: false;
     // Shared by docked navigation and the compact left rail.
     in-out property <bool> new-menu-open: false;
-    in-out property <[string]> new-menu-items: ["新建接口", "新建文件夹", "新建项目", "新建环境"];
+
     in-out property <bool> env-menu-open: false;
     in-out property <bool> env-editor-open: false;
     // ---- environment manager (modal) ----
@@ -1466,6 +1479,7 @@ export component MainWindow inherits Window {
         { label: "新建文件夹", hint: "用文件夹分组管理请求", shortcut: "", icon: 1, trailing: "", selected: false, danger: false, separator-before: false },
         { label: "新建项目", hint: "一组接口的独立集合", shortcut: "", icon: 2, trailing: "", selected: false, danger: false, separator-before: false },
         { label: "新建环境", hint: "为开发 / 测试 / 生产准备变量", shortcut: "", icon: 3, trailing: "", selected: false, danger: false, separator-before: true },
+        { label: "导入 Postman / cURL", hint: "选择文件或粘贴文本", shortcut: "", icon: 6, trailing: "", selected: false, danger: false, separator-before: true },
     ];
     out property <[MenuEntry]> row-menu-entries: root.row-menu-kind == "f"
     ? [
@@ -1598,7 +1612,12 @@ export component MainWindow inherits Window {
     // ---- import ----
     callback import-text-submitted(string);
     callback import-closed();
-    callback import-paste-opened();
+    callback import-requested();
+    callback import-pick();
+    callback import-mode(bool);
+    callback import-cancelled();
+    callback import-remove(int);
+    callback import-confirmed();
 
     // ---- bulk editing ----
     callback bulk-opened(int);
@@ -1710,7 +1729,7 @@ export component MainWindow inherits Window {
     // row, so they follow the strip instead of drifting up behind it.
     out property <length> url-row-top: Theme.toolbar-height + 1px;
     out property <bool> modal-open: root.settings-open || root.history-open || root.import-open
-        || root.import-paste-open || root.bulk-open || root.snippet-open || root.export-open
+        || root.import-dialog-open || root.bulk-open || root.snippet-open || root.export-open
         || root.env-editor-open || root.dialog != "";
     // Under this width the response tabs and the status/time/size cluster no
     // longer fit on one line, so the cluster drops to a second row and the
@@ -2070,7 +2089,7 @@ export component MainWindow inherits Window {
                         }
                         HorizontalLayout {
                             height: 34px; alignment: center; spacing: 12px;
-                            StudioButton { label: "导入 Postman / cURL"; icon: 6; outlined: true; width: 176px; clicked => { root.import-paste-opened(); } }
+                            StudioButton { label: "导入 Postman / cURL"; icon: 6; outlined: true; width: 176px; clicked => { root.import-requested(); } }
                             StudioButton {
                                 label: root.current-project-id == "" ? "新建项目" : "新建接口";
                                 icon: 0; outlined: true; width: 106px;
@@ -3634,6 +3653,8 @@ export component MainWindow inherits Window {
                 root.prompt("folder", "新建文件夹", "");
             } else if item == "新建项目" {
                 root.prompt("project", "新建项目", "");
+            } else if item == "导入 Postman / cURL" {
+                root.import-requested();
             } else if item == "新建环境" {
                 root.new-environment();
                 root.env-editor-open = true;
@@ -4381,7 +4402,6 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     height: 36px; spacing: 10px; alignment: start;
                     Caption { text: "常用操作"; color: Theme.text; font-weight: 600; width: 78px; }
-                    StudioButton { label: "导入"; icon: 6; width: 90px; clicked => { root.settings-closed(); root.import-paste-opened(); } }
                     StudioButton { label: "导出"; icon: 7; width: 90px; clicked => { root.settings-closed(); root.export-opened(); } }
                     StudioButton { label: "历史记录"; icon: 4; width: 115px; clicked => { root.settings-closed(); root.history-opened(); } }
                     Rectangle { horizontal-stretch: 1; }
@@ -4485,67 +4505,175 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ---- import paste box ----
-    //
-    // A drag-and-drop target was the plan, but Slint's `DataTransfer` is opaque
-    // from `.slint`: its fields cannot be read in a callback, so a `DropArea`
-    // cannot hand file paths to Rust. The paste box needs no such access and
-    // covers the same user need — a Postman document usually arrives as text in
-    // a chat window rather than as a file on disk.
-    if root.import-paste-open : ModalSurface {
-        x: 0px; y: 0px;
-        width: parent.width;
-        height: parent.height;
+    // Importing always starts in file mode. Only confirmation writes data.
+    if root.import-dialog-open : ModalSurface {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
         editor-left: root.show-sidebar ? Theme.sidebar-width + 1px : 0px;
-        preferred-panel-height: 300px;
-        focus-first => { paste-input.focus(); }
-        focus-last => { paste-submit.focus(); }
+        preferred-panel-width: 600px;
+        preferred-panel-height: 406px;
+        focus-first => { file-tab.focus(); }
+        focus-last => { cancel-import.focus(); }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 10px;
-
-            Text {
-                text: "粘贴 Postman 集合、环境或 cURL 命令";
-                color: Theme.text;
-                font-size: Theme.font-sm;
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.border;
-                border-radius: 4px;
-
-                paste-input := TextInput {
-                    x: 8px;
-                    y: 8px;
-                    width: parent.width - 16px;
-                    height: parent.height - 16px;
-                    text <=> root.import-text;
-                    color: Theme.text;
-                    font-size: Theme.font-sm;
-                    wrap: word-wrap;
-                    input-type: InputType.text;
-                }
-            }
-
+            padding: 20px;
+            spacing: 12px;
             HorizontalLayout {
-                spacing: 6px;
-                alignment: end;
-                GhostButton {
-                    label: "取消";
-                    width: 62px;
-                    clicked => { root.import-paste-open = false; }
+                height: 32px;
+                Text {
+                    text: "导入";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
-                paste-submit := PrimaryButton {
-                    label: "导入";
-                    width: 62px;
-                    clicked => {
-                        root.import-paste-open = false;
-                        root.import-text-submitted(root.import-text);
+                Rectangle { horizontal-stretch: 1; }
+                file-tab := StudioButton {
+                    label: "文件导入"; width: 88px; selected: !root.import-via-text;
+                    clicked => { root.import-mode(false); }
+                }
+                paste-tab := StudioButton {
+                    label: "粘贴文本"; width: 88px; selected: root.import-via-text;
+                    clicked => { root.import-mode(true); }
+                }
+            }
+
+            if !root.import-via-text && root.import-rows.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: root.import-hover ? Theme.brand-accent : Theme.border-strong;
+                border-radius: Theme.radius;
+                background: root.import-hover ? Theme.accent-soft : Theme.panel;
+                VerticalLayout {
+                    alignment: center; spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        MenuGlyph { kind: 6; tint: Theme.brand-accent; width: 25px; height: 25px; }
                     }
+                    Text {
+                        text: root.import-busy ? "正在读取文件…" : root.import-hover ? "松开即可预览" : "将文件拖放到此处";
+                        color: Theme.text; font-size: 15px; font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "支持多选 Postman 集合和环境 JSON 文件";
+                        color: Theme.text-dim; font-size: Theme.font-sm;
+                        horizontal-alignment: center; wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center; padding-top: 8px;
+                        PrimaryButton {
+                            label: "选择文件"; width: 108px; busy: root.import-busy;
+                            clicked => { root.import-pick(); }
+                        }
+                    }
+                }
+            }
+
+            if root.import-via-text && root.import-rows.length == 0 : VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "粘贴一份 Postman 集合、环境 JSON 或一条 cURL 命令";
+                    color: Theme.text-dim; font-size: Theme.font-sm; wrap: word-wrap;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.panel; border-width: 1px;
+                    border-color: paste-input.has-focus ? Theme.border-strong : Theme.border;
+                    border-radius: Theme.radius-sm; clip: true;
+                    Text {
+                        x: 10px; y: 8px; visible: root.import-text == "";
+                        width: parent.width - 20px; height: 24px;
+                        text: "在此粘贴内容…"; color: Theme.text-faint; font-size: Theme.font-sm;
+                    }
+                    paste-input := TextInput {
+                        x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
+                        text <=> root.import-text;
+                        color: Theme.text; font-size: Theme.font-sm; wrap: word-wrap;
+                        single-line: false;
+                        edited => { root.import-error = ""; }
+                        init => { self.focus(); }
+                    }
+                }
+            }
+
+            if root.import-rows.length > 0 : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 30px; spacing: 6px;
+                    Text {
+                        text: root.import-via-text ? "导入预览" : root.import-hover ? "松开以添加文件" : "已选 " + root.import-rows.length + " 个文件";
+                        color: Theme.text; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    GhostButton {
+                        label: root.import-via-text ? "返回修改" : "添加文件";
+                        width: 84px; disabled: root.import-busy;
+                        clicked => { if root.import-via-text { root.import-remove(0); } else { root.import-pick(); } }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1; clip: true; border-radius: Theme.radius-sm;
+                    background: root.import-hover ? Theme.accent-soft : Theme.panel;
+                    border-width: 1px; border-color: root.import-hover ? Theme.brand-accent : Theme.border;
+                    ScrollView {
+                        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                        VerticalLayout {
+                            alignment: start; padding-left: 12px; padding-right: 12px;
+                            for row[idx] in root.import-rows : VerticalLayout {
+                                if idx > 0 : Rectangle { height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        padding-top: 10px; padding-bottom: 10px; spacing: 4px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: row.title; font-size: Theme.font-sm; font-weight: 600;
+                                            color: Theme.text; overflow: elide;
+                                        }
+                                        if row.details != "" : Text {
+                                            text: row.details; color: Theme.text-dim; font-size: Theme.font-xs;
+                                            overflow: elide;
+                                        }
+                                        if row.warning != "" : Text {
+                                            text: row.warning; font-size: Theme.font-xs; wrap: word-wrap;
+                                            color: row.valid ? Theme.warning : Theme.danger;
+                                        }
+                                    }
+                                    if !root.import-via-text : GhostButton {
+                                        label: "移除"; width: 52px; disabled: root.import-busy;
+                                        clicked => { root.import-remove(idx); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.import-error != "" : Text {
+                text: root.import-error; font-size: Theme.font-xs; color: Theme.danger; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                height: Theme.control-height; spacing: 8px;
+                Text {
+                    text: root.import-busy ? "正在准备预览…" : root.import-rows.length == 0 ?
+                          "确认后才会写入工作区" : root.import-ready == 0 ?
+                          "暂无可导入的内容" : root.import-ready < root.import-rows.length ?
+                          "将跳过 " + (root.import-rows.length - root.import-ready) + " 个无效文件" : "将新建副本，保留已有数据";
+                    color: Theme.text-dim; font-size: Theme.font-xs;
+                    horizontal-stretch: 1; vertical-alignment: center; overflow: elide;
+                }
+                cancel-import := GhostButton {
+                    label: "取消"; width: 60px; clicked => { root.import-cancelled(); }
+                }
+                if root.import-via-text && root.import-rows.length == 0 : PrimaryButton {
+                    label: "预览内容"; width: 96px;
+                    clicked => { root.import-text-submitted(root.import-text); }
+                }
+                if root.import-ready > 0 && !root.import-busy : PrimaryButton {
+                    label: root.import-via-text ? "确认导入" : "导入 " + root.import-ready + " 个文件";
+                    width: 118px;
+                    clicked => { root.import-confirmed(); }
                 }
             }
         }
@@ -4575,7 +4703,7 @@ export component MainWindow inherits Window {
                     alignment: start;
                     Text { text: root.import-summary; color: Theme.text; font-size: Theme.font-sm; wrap: word-wrap; }
                     if root.import-skipped.length > 0 : Text {
-                        text: "以下内容未能导入："; color: Theme.warning; font-size: Theme.font-xs;
+                        text: "导入提醒与未处理内容"; color: Theme.warning; font-size: Theme.font-xs;
 }
 for line in root.import-skipped : Text {
 text: "· " + line; color: Theme.text-dim; font-size: Theme.font-xs; wrap: word-wrap;

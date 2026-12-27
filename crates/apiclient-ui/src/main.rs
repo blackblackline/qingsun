@@ -9,6 +9,10 @@
 //! View logic stays in `.slint` files; this file owns the state and the
 //! translation from `apiclient-core` types into Slint models.
 
+// Only development builds need a console. Startup errors in the Windows
+// desktop app are reported through a native dialog.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,10 +23,11 @@ use apiclient_core::model::KeyValue;
 
 use apiclient_ui::{assertion_editor, body, collection_runner, runner, state};
 
-mod chrome;
 mod navigation;
 mod scene_run;
 mod studio;
+#[cfg(windows)]
+mod windows_shell;
 
 use runner::{Engines, SendJob};
 use state::AppState;
@@ -198,6 +203,7 @@ fn open_startup_workspace(root: &std::path::Path) -> Result<AppState, String> {
 }
 
 fn startup_error(message: String) -> slint::PlatformError {
+    #[cfg(any(not(windows), debug_assertions))]
     eprintln!("[state] {message}");
     #[cfg(windows)]
     {
@@ -241,10 +247,11 @@ fn main() -> Result<(), slint::PlatformError> {
         })?;
     let app = open_startup_workspace(&root).map_err(startup_error)?;
     let app = Rc::new(std::cell::RefCell::new(app));
-    let window = MainWindow::new()?;
-    // A light Windows theme would otherwise paint a cream title bar over the
-    // dark client area.
-    chrome::use_dark_title_bar(window.window());
+    #[cfg(windows)]
+    windows_shell::configure()
+        .map_err(|error| startup_error(format!("无法初始化桌面窗口。\n\n{error}")))?;
+    let window = MainWindow::new()
+        .map_err(|error| startup_error(format!("无法创建青隼窗口。\n\n{error}")))?;
 
     // --- engines: built once from the saved settings, reused by every send ---
     //
@@ -252,15 +259,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // built around a connection pool, and rebuilding it per request would throw
     // the pool away.
     let startup_settings = app.borrow().settings();
-    let engines = match Engines::with_settings(&startup_settings) {
-        Ok(engines) => Arc::new(engines),
-        Err(error) => {
-            eprintln!("[engines] {error}");
-            return Err(slint::PlatformError::from(format!(
-                "引擎初始化失败: {error}"
-            )));
-        }
-    };
+    let engines = Arc::new(
+        Engines::with_settings(&startup_settings)
+            .map_err(|error| startup_error(format!("无法初始化请求引擎。\n\n{error}")))?,
+    );
 
     // The theme is applied before the first paint: a saved light workspace
     // should not flash dark for a frame while the rest loads.
@@ -312,7 +314,13 @@ fn main() -> Result<(), slint::PlatformError> {
     // of a bare component with no behaviour behind it.
     wire(window.as_weak(), app, engines);
 
-    window.run()
+    #[cfg(windows)]
+    let _tray = windows_shell::attach(&window)
+        .map_err(|error| startup_error(format!("无法创建青隼托盘图标。\n\n{error}")))?;
+
+    window
+        .run()
+        .map_err(|error| startup_error(format!("青隼窗口运行失败。\n\n{error}")))
 }
 
 /// Connects the whole application to one window.
@@ -1964,8 +1972,8 @@ fn wire(
             } else if window.get_history_open() {
                 window.set_history_open(false);
                 window.invoke_history_closed();
-            } else if window.get_import_paste_open() {
-                window.set_import_paste_open(false);
+            } else if window.get_import_dialog_open() {
+                window.invoke_import_cancelled();
             } else if window.get_import_open() {
                 window.set_import_open(false);
                 window.invoke_import_closed();
@@ -3714,8 +3722,16 @@ mod integration {
             "info": { "name": "导入的项目", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
             "item": [ { "name": "第一个接口", "request": { "method": "GET", "url": "https://example.test/one" } } ]
         }"#;
-        h.window.invoke_import_paste_opened();
+        h.window.invoke_import_requested();
+        assert!(!h.window.get_import_via_text());
+        h.window.invoke_import_mode(true);
         h.window.invoke_import_text_submitted(postman.into());
+        assert_eq!(h.app.borrow().collections.len(), before);
+        assert_eq!(h.window.get_import_ready(), 1);
+        h.window.invoke_import_confirmed();
+        assert!(h.window.get_import_open());
+        assert!(h.window.get_import_summary().contains("导入的项目"));
+        assert_eq!(h.window.get_import_rows().row_count(), 0);
         h.window.invoke_import_closed();
 
         assert_eq!(
@@ -3728,10 +3744,7 @@ mod integration {
         assert_eq!(h.window.get_current_request_name(), "第一个接口");
         assert_eq!(h.window.get_url(), "https://example.test/one");
         assert_eq!(h.window.get_tabs().row_count(), 1);
-        assert!(
-            !h.window.get_import_summary().is_empty(),
-            "the report says what was imported"
-        );
+        assert!(h.window.get_import_summary().is_empty());
     }
 
     fn import_preserves_the_previous_tab_and_never_reopens_a_closed_tab_on_failure() {
@@ -3742,10 +3755,13 @@ mod integration {
         w.set_response_origin("本地回归".into());
         w.set_response_status(207);
         w.set_sidebar_search("排除新项目".into());
+        w.invoke_import_requested();
+        w.invoke_import_mode(true);
         w.invoke_import_text_submitted(r#"{
             "info":{"name":"导入","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
             "item":[{"name":"新增","request":{"url":"https://example.test/one"}}]
         }"#.into());
+        w.invoke_import_confirmed();
         w.invoke_import_closed();
         assert_eq!(w.get_selected_collection(), 1);
         assert!(w.get_sidebar_search().is_empty());
@@ -3765,6 +3781,8 @@ mod integration {
         );
         w.invoke_tab_closed(1);
         w.invoke_tab_closed(0);
+        w.invoke_import_requested();
+        w.invoke_import_mode(true);
         w.invoke_import_text_submitted("{broken".into());
         assert_eq!(w.get_selected_request(), -1);
         assert_eq!(w.get_tabs().row_count(), 0);
@@ -3774,6 +3792,8 @@ mod integration {
     fn incomplete_import_is_held_until_explicit_review_and_never_auto_sends() {
         let h = harness_with(|_| {});
         let w = &h.window;
+        w.invoke_import_requested();
+        w.invoke_import_mode(true);
         w.invoke_import_text_submitted(r#"{
             "info":{"name":"迁移","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
             "auth":{"type":"oauth2","oauth2":[{"key":"accessToken","value":"sample-opaque-value"}]},
@@ -3785,6 +3805,7 @@ mod integration {
                         "body":{"mode":"graphql","graphql":{"query":"mock-sensitive-body"}}}}]}
             ]
         }"#.into());
+        w.invoke_import_confirmed();
         w.invoke_import_closed();
         assert!(
             w.get_review_reason().contains("鉴权"),
@@ -3837,7 +3858,8 @@ mod integration {
         let h = harness();
         let before = h.app.borrow().collections.len();
 
-        h.window.invoke_import_paste_opened();
+        h.window.invoke_import_requested();
+        h.window.invoke_import_mode(true);
         h.window.invoke_import_text_submitted("{ not json".into());
 
         assert_eq!(
@@ -3845,12 +3867,12 @@ mod integration {
             before,
             "nothing was imported"
         );
-        assert!(
-            !h.window.get_import_summary().is_empty()
-                || h.window.get_import_open()
-                || h.window.get_import_skipped().row_count() > 0,
-            "the user is told, rather than left with a silent no-op"
-        );
+        assert_eq!(h.window.get_import_ready(), 0);
+        let row = h.window.get_import_rows().row_data(0).unwrap();
+        assert!(!row.valid && !row.warning.is_empty());
+        h.window.invoke_import_confirmed();
+        assert!(h.window.get_import_dialog_open());
+        assert_eq!(h.app.borrow().collections.len(), before);
     }
 
     /// Sending with nothing selected is refused rather than firing a blank URL.
@@ -4381,20 +4403,31 @@ mod integration {
         click(518.0, 265.0, PointerEventButton::Left);
         assert_eq!(w.get_settings_page(), 2, "script snippets");
         w.invoke_settings_closed();
+        click(75.0, 77.0, PointerEventButton::Left);
+        assert!(w.get_new_menu_open());
+        click(90.0, 350.0, PointerEventButton::Left);
+        assert!(!w.get_new_menu_open() && w.get_import_dialog_open());
+        assert!(!w.get_import_via_text());
+        w.invoke_import_mode(true);
+        w.set_import_text("curl https://example.test/unsaved".into());
+        w.invoke_import_text_submitted(w.get_import_text());
+        assert_eq!(w.get_import_ready(), 1);
+        w.invoke_import_remove(0);
+        assert_eq!(w.get_import_ready(), 0);
+        assert!(w.get_import_text().contains("unsaved"));
+        w.invoke_dismiss_top_layer();
+        assert!(!w.get_import_dialog_open() && w.get_import_text().is_empty());
+        assert_eq!(w.get_import_rows().row_count(), 0);
         settings();
         click(440.0, 664.0, PointerEventButton::Left);
-        assert!(!w.get_settings_open() && w.get_import_paste_open());
-        w.invoke_dismiss_top_layer();
-        settings();
-        click(540.0, 664.0, PointerEventButton::Left);
         assert!(!w.get_settings_open() && w.get_export_open());
         w.invoke_dismiss_top_layer();
         settings();
-        click(658.0, 664.0, PointerEventButton::Left);
+        click(540.0, 664.0, PointerEventButton::Left);
         assert!(!w.get_settings_open() && w.get_history_open());
         w.invoke_dismiss_top_layer();
         settings();
-        click(790.0, 664.0, PointerEventButton::Left);
+        click(685.0, 664.0, PointerEventButton::Left);
         assert_eq!(w.get_dialog(), "run-project", "a batch must be confirmed");
         assert!(!w.get_run_in_progress());
         w.set_dialog("".into());

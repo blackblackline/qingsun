@@ -1,4 +1,4 @@
-# Offline negative tests. Do not open the certificate store, sign or timestamp.
+# Offline build and signing tests. Do not open the certificate store, sign or timestamp.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
@@ -29,6 +29,45 @@ foreach ($bad in 'file:///local','https://user@host.invalid','https://host.inval
 }
 Assert-SigningRejected 'SignTool' {
     & $build -Sign -CertificateThumbprint $thumb -TimestampUrl $tsa -SignTool '.\signtool.exe'
+}
+
+# A deliberately missing compiler stops accepted inputs before NSIS runs.
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('qs-pe-' + [guid]::NewGuid().ToString('N'))
+$app = Join-Path $temp 'apiclient.exe'
+$fixture = Join-Path $temp 'fixture.bin'
+$options = @{ MakeNSIS = (Join-Path $temp 'missing-makensis.exe'); OutDir = $temp }
+New-Item -ItemType Directory -Path $temp | Out-Null
+try {
+    [IO.File]::WriteAllText($fixture, 'Qingsun installer smoke test')
+    Assert-SigningRejected 'Windows x64 PE' { & $build @options -AppExe $fixture }
+    Assert-SigningRejected 'missing-makensis\.exe' { & $build @options -TestPackage -AppExe $fixture }
+
+    # Header-only PE32+ fixture. No executable code is written or launched.
+    $header = [byte[]]::new(512)
+    $header[0] = 0x4D; $header[1] = 0x5A # MZ
+    $header[0x3C] = 0x80
+    $header[0x80] = 0x50; $header[0x81] = 0x45 # PE
+    $header[0x84] = 0x64; $header[0x85] = 0x86 # AMD64
+    $header[0x94] = 0xF0 # SizeOfOptionalHeader
+    $header[0x96] = 2 # Executable image
+    $header[0x98] = 0x0B; $header[0x99] = 2 # PE32+
+    $header[0xDC] = 3 # Windows console
+    [IO.File]::WriteAllBytes($app, $header)
+    Assert-SigningRejected 'GUI subsystem 2 for -AppExe, found subsystem 3' { & $build @options -AppExe $app }
+    Assert-SigningRejected 'GUI subsystem 2' { & $build @options -AppExe $app -Sign }
+    Assert-SigningRejected 'GUI subsystem 2' { & $build @options -AppExe $app -TestPackage }
+
+    $header[0xDC] = 2 # Windows GUI
+    [IO.File]::WriteAllBytes($app, $header)
+    Assert-SigningRejected 'missing-makensis\.exe' { & $build @options -AppExe $app }
+    $header[0x94] = 68 # Truncated before Subsystem
+    [IO.File]::WriteAllBytes($app, $header)
+    Assert-SigningRejected 'Windows x64 PE' { & $build @options -AppExe $app }
+    Write-Output 'PASS Windows GUI subsystem and isolated test fixture checks'
+} finally {
+    [IO.File]::Delete($app)
+    [IO.File]::Delete($fixture)
+    [IO.Directory]::Delete($temp, $false)
 }
 
 $sample = [pscustomobject]@{

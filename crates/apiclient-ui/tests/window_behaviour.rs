@@ -477,14 +477,14 @@ fn a_modal_panel_owns_the_input() {
     for open in [
         |w: &MainWindow, v: bool| w.set_settings_open(v),
         |w: &MainWindow, v: bool| w.set_history_open(v),
-        |w: &MainWindow, v: bool| w.set_import_paste_open(v),
+        |w: &MainWindow, v: bool| w.set_import_dialog_open(v),
         |w: &MainWindow, v: bool| w.set_bulk_open(v),
         |w: &MainWindow, v: bool| w.set_snippet_open(v),
         |w: &MainWindow, v: bool| w.set_export_open(v),
     ] {
         window.set_settings_open(false);
         window.set_history_open(false);
-        window.set_import_paste_open(false);
+        window.set_import_dialog_open(false);
         window.set_bulk_open(false);
         window.set_snippet_open(false);
         window.set_export_open(false);

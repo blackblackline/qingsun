@@ -8,20 +8,28 @@
 
 ## 首次安装
 
-[v0.1.0 预览版](https://github.com/blackblackline/qingsun/releases/tag/v0.1.0) **未签名**，Windows 可能提示发布者未知或显示 SmartScreen 警告。请从该版本页面下载 `Qingsun-Setup-0.1.0-x64.exe` 和 `SHA256SUMS.txt`，在下载目录打开 PowerShell 并运行
+[v0.1.0-r5 预览版](https://github.com/blackblackline/qingsun/releases/tag/v0.1.0-r5) **未签名**，Windows 可能提示发布者未知或显示 SmartScreen 警告。请从该版本页面下载 `Qingsun-Setup-0.1.0-x64-r5.exe` 和 `SHA256SUMS.txt`，在下载目录打开 PowerShell 并运行
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\Qingsun-Setup-0.1.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\Qingsun-Setup-0.1.0-x64-r5.exe
 ```
 
 将输出的 `Hash` 和清单中同名安装包的摘要逐位比对。校验值一致无法证明发布者身份。来源存疑或校验不一致时，请勿运行。
 
-安装默认使用 `%LOCALAPPDATA%\Programs\Qingsun`，也可选择当前账户可写的专用空目录。首次启动工作区为空，青隼不会自动迁入其他目录的数据。升级前退出并备份，再选择原安装目录覆盖安装。
+首次安装可保留默认位置 `%LOCALAPPDATA%\Programs\Qingsun`，也可在「安装目录」中直接输入新路径，或点击「浏览」选择当前账户可写的本地空文件夹。例如输入 `D:\Qingsun` 后，程序和数据分别位于 `D:\Qingsun\apiclient.exe` 和 `D:\Qingsun\workspace`。新位置从空白工作区开始，不会自动迁入其他目录的数据。
+
+如果提示安装程序处于 Windows 低完整性环境，请从[官方发布页](https://github.com/blackblackline/qingsun/releases)重新下载到系统「下载」文件夹，核对 SHA-256 后再运行。其他写入错误请检查提示中的路径，或返回选择有写入权限的位置。
+
+升级前请保存工作并退出青隼，备份后选择原安装目录覆盖安装。若提示青隼仍在运行，请关闭工作台或从托盘选择「退出青隼」，再点「安装」重试。若要更换位置，请先卸载并保留原工作区，再安装到新的空文件夹。
+
+## 任务栏和系统托盘
+
+青隼运行时会显示任务栏和托盘图标。最小化后，单击托盘中的青隼图标或右键选择「打开青隼」即可恢复工作台。如果 Windows 把图标收进隐藏区域，点击任务栏右侧的上箭头即可找到。关闭工作台、按 Alt+F4 或选择托盘菜单的「退出青隼」都会退出程序。
 
 ## 从 Postman 或 cURL 迁入
 
 1. **留好原件。** 先备份原始集合、环境文件或命令。青隼按一次性迁入设计，后续直接在本地维护。请保留原件用于核对或恢复。
-2. **粘贴导入。** 在空白首页点「导入 Postman / cURL」，已有项目时从「设置」进入「导入」。每次粘贴一份 Postman 集合 JSON、环境 JSON 或一条 cURL 命令。没有现成项目时，也可以从「新建项目」开始。
+2. **导入文件或文本。** 在左侧「新建」菜单或空白首页点「导入 Postman / cURL」。默认可选择多个文件，也可将 Postman 集合和环境 JSON 文件拖入导入窗口。切换到「粘贴文本」可粘贴一份 JSON 或一条 cURL 命令。预览中可以核对名称、数量和兼容性提示，并移除不需要的文件。确认后只导入有效项，同名的 Postman 项目和环境会另存为副本。
 3. **核对目标。** 选好测试环境，检查变量、实际地址、鉴权和从项目或文件夹继承的脚本。若本地已有对应服务，可用 `curl http://127.0.0.1:8080/health` 试跑。
 4. **处理不兼容项。** 若「发送」变为「核对导入」，打开后点「查看原文」，在安全环境下对照受保护的内容。需要修改时点「返回编辑」，补齐或调整并保存。确认无误后再打开核对窗口，点「已核对，放行」。放行后需另点「发送」。未受影响的接口可单独调试。
 
